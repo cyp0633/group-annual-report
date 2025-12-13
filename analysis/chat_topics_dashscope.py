@@ -1242,25 +1242,36 @@ def generate_topic_labels(
     topic_labels = {}
 
     for t_idx, tid in enumerate(topics):
-        seg_indices = topic_to_segs[tid][:max_samples_per_topic]
+        # 优化采样逻辑：
+        # 对于长时间跨度的topic（如 Topic 40），只取前5个segment会导致只看到了月初的讨论
+        # 应该进行“均匀采样”，覆盖整个时间轴
+        all_seg_indices = topic_to_segs[tid]
+        n_segs = len(all_seg_indices)
+        
+        if n_segs <= max_samples_per_topic:
+            seg_indices = all_seg_indices
+        else:
+            # 均匀间隔采样
+            step = n_segs / max_samples_per_topic
+            seg_indices = [all_seg_indices[int(i * step)] for i in range(max_samples_per_topic)]
 
         # 构造示例文本
         examples = []
         for si in seg_indices:
             seg = segs[si]
-            # 取前3个utterance的完整文本
-            sample_utts = [utts[ui].text for ui in seg.utter_idx[:3]]
+            # 取更多上下文：前5个utterance而不是3个，增加信息量
+            sample_utts = [utts[ui].text for ui in seg.utter_idx[:5]]
             examples.append("\n".join(sample_utts))
 
         combined_text = "\n\n---\n\n".join(examples)
 
         prompt = f"""你是一个群聊话题分析专家。以下是同一个话题下的几段群聊对话样本（已脱敏）：
 
-{combined_text[:2000]}
+{combined_text[:3000]}
 
 请分析这些对话，生成：
 1. 一个简短的话题标题（不超过15字，如"讨论小米SU7发布会"）
-2. 一句话摘要（不超过50字，概括这个话题的核心内容）
+2. 一句话摘要（不超过50字，概括这个话题的核心内容，需涵盖样本中出现的不同时间段的关键点）
 
 输出格式（严格JSON）：
 {{
@@ -1400,7 +1411,10 @@ def export_results(
 # ----------------------------
 # Main
 # ----------------------------
-def main():
+def main(argv: Optional[List[str]] = None):
+    """
+    Entry point (CLI-compatible). Accepts optional argv for programmatic use.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True, help="path to chat json")
     ap.add_argument("--out", default="out_topics", help="output directory")
@@ -1540,7 +1554,7 @@ def main():
         "--max-label-topics", type=int, default=50, help="最多为多少个topic生成标签"
     )
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if not args.api_key:
         raise SystemExit(
@@ -1752,6 +1766,34 @@ def main():
     )
     if merged_map is not None:
         print(f"  {args.out}/merged_topic_map.json")
+
+
+def run_chat_topics(
+    input_path: str,
+    out_dir: str,
+    api_key: Optional[str] = None,
+    extra_args: Optional[List[str]] = None,
+) -> None:
+    """
+    Programmatic runner that mirrors the CLI behavior.
+
+    Args:
+        input_path: path to messages.json
+        out_dir: directory to write outputs
+        api_key: optional DashScope API key (falls back to env)
+        extra_args: additional CLI-style arguments to forward
+    """
+    argv: List[str] = [
+        "--input",
+        input_path,
+        "--out",
+        out_dir,
+    ]
+    if api_key:
+        argv += ["--api-key", api_key]
+    if extra_args:
+        argv += list(extra_args)
+    main(argv)
 
 
 if __name__ == "__main__":

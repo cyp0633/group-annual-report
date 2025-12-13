@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Interactive helper to run the analysis pipeline with default parameters
+and copy the generated frontend JSON files into `frontend/public/data`.
+
+By default this script:
+1) Enriches messages with topic/segment labels (reuses existing file if present).
+2) Builds frontend JSON assets.
+3) Copies the assets into the frontend data directory.
+
+Run interactively (prompts) or pass --yes for non-interactive mode.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+from pathlib import Path
+from typing import List, Sequence
+
+from analysis.chat_topics_dashscope import run_chat_topics as run_chat_topics_module
+
+from analysis.pipeline.build_frontend_data import (
+    build_meta,
+    build_search_index,
+    build_timeline,
+    build_users,
+    load_enriched_messages,
+)
+from analysis.pipeline.enrich_messages import enrich_messages
+from analysis.pipeline.io import (
+    ensure_dir,
+    load_messages,
+    load_segments,
+    load_topic_stats,
+    write_json,
+)
+from analysis.pipeline.keywords import compute_topic_keywords
+from analysis.pipeline.stats import (
+    build_social_graph,
+    compute_global_stats,
+    compute_topic_metrics_extra,
+    compute_user_persona,
+    compute_user_stats,
+    enrich_topics,
+)
+
+
+REQUIRED_FILES = [
+    "meta.json",
+    "timeline.json",
+    "users.json",
+    "graph_data.json",
+    "search_index.json",
+    "global_stats.json",
+    "topic_metrics_extra.json",
+    "user_persona.json",
+    "topic_keywords.json",
+]
+
+
+def run_chat_topics(
+    input_path: Path,
+    out_dir: Path,
+    api_key: str | None,
+    extra_args: Sequence[str] | None = None,
+) -> None:
+    """Run chat_topics_dashscope via module (no subprocess)."""
+    argv = list(extra_args) if extra_args else None
+    run_chat_topics_module(
+        input_path=str(input_path),
+        out_dir=str(out_dir),
+        api_key=api_key,
+        extra_args=argv,
+    )
+
+
+def confirm(message: str, default: bool = True) -> bool:
+    """Simple interactive confirm helper."""
+    suffix = "[Y/n]" if default else "[y/N]"
+    resp = input(f"{message} {suffix} ").strip().lower()
+    if not resp:
+        return default
+    return resp.startswith("y")
+
+
+def copy_outputs(src_dir: Path, dest_dir: Path, filenames: List[str]) -> List[Path]:
+    """Copy selected JSON files from src_dir to dest_dir."""
+    ensure_dir(str(dest_dir))
+    copied: List[Path] = []
+    for name in filenames:
+        src = src_dir / name
+        dest = dest_dir / name
+        if src.exists():
+            shutil.copy2(src, dest)
+            copied.append(dest)
+        else:
+            print(f"[warn] Missing expected file, skip copy: {src}")
+    return copied
+
+
+def build_frontend_assets(
+    input_path: Path,
+    enriched_path: Path,
+    segments_path: Path,
+    topics_path: Path,
+    awards_path: Path,
+    topic_labels_path: Path,
+    out_dir: Path,
+    revival_gap_hours: float = 24.0,
+    min_messages_for_keywords: int = 100,
+    keywords_topk: int = 30,
+    stopwords_path: Path | None = None,
+) -> List[Path]:
+    """Run the same steps as build_frontend_data.main and return written files."""
+    print("[2] Loading data for frontend build...")
+    group_id, messages = load_messages(str(input_path))
+    enriched_messages = load_enriched_messages(str(enriched_path))
+    segments = load_segments(str(segments_path))
+    topic_stats = load_topic_stats(str(topics_path))
+
+    print("[3] Computing statistics...")
+    enriched_topics = enrich_topics(topic_stats, enriched_messages, segments)
+    user_stats = compute_user_stats(enriched_messages, topic_stats)
+    graph_data = build_social_graph(enriched_messages)
+
+    # Merge optional topic labels
+    if topic_labels_path and topic_labels_path.exists():
+        print(f"    Merging topic labels from {topic_labels_path} ...")
+        import json
+
+        with open(topic_labels_path, "r", encoding="utf-8") as f:
+            topic_labels = {t["topic_id"]: t for t in json.load(f)}
+        for topic_id, labels in topic_labels.items():
+            if topic_id in enriched_topics:
+                enriched_topics[topic_id].update(labels)
+
+    print("[4] Computing additional statistics...")
+    global_stats = compute_global_stats(messages, enriched_messages)
+    topic_metrics_extra = compute_topic_metrics_extra(
+        topic_stats,
+        enriched_messages,
+        segments,
+        revival_gap_hours=revival_gap_hours,
+    )
+    user_persona = compute_user_persona(
+        enriched_messages,
+        topic_stats,
+        segments,
+    )
+    topic_keywords = compute_topic_keywords(
+        enriched_messages,
+        topic_stats,
+        min_messages_for_keywords=min_messages_for_keywords,
+        keywords_topk=keywords_topk,
+        stopwords_path=str(stopwords_path) if stopwords_path else None,
+    )
+
+    print(f"[5] Writing frontend files to {out_dir} ...")
+    ensure_dir(str(out_dir))
+
+    written: List[Path] = []
+
+    meta = build_meta(group_id, messages, topic_stats, enriched_messages)
+    meta["has_global_stats"] = True
+    meta_path = out_dir / "meta.json"
+    write_json(str(meta_path), meta)
+    written.append(meta_path)
+
+    timeline_path = out_dir / "timeline.json"
+    write_json(str(timeline_path), build_timeline(enriched_topics))
+    written.append(timeline_path)
+
+    users_path = out_dir / "users.json"
+    write_json(str(users_path), build_users(user_stats, str(awards_path)))
+    written.append(users_path)
+
+    graph_path = out_dir / "graph_data.json"
+    write_json(str(graph_path), graph_data)
+    written.append(graph_path)
+
+    search_index_path = out_dir / "search_index.json"
+    write_json(str(search_index_path), build_search_index(enriched_topics))
+    written.append(search_index_path)
+
+    global_stats_path = out_dir / "global_stats.json"
+    write_json(str(global_stats_path), global_stats)
+    written.append(global_stats_path)
+
+    topic_metrics_path = out_dir / "topic_metrics_extra.json"
+    topic_metrics_extra_str = {str(k): v for k, v in topic_metrics_extra.items()}
+    write_json(str(topic_metrics_path), topic_metrics_extra_str)
+    written.append(topic_metrics_path)
+
+    user_persona_path = out_dir / "user_persona.json"
+    user_persona_str = {str(k): v for k, v in user_persona.items()}
+    write_json(str(user_persona_path), user_persona_str)
+    written.append(user_persona_path)
+
+    topic_keywords_path = out_dir / "topic_keywords.json"
+    topic_keywords_str = {str(k): v for k, v in topic_keywords.items()}
+    write_json(str(topic_keywords_path), topic_keywords_str)
+    written.append(topic_keywords_path)
+
+    return written
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description="Run analysis pipeline with defaults and copy outputs to frontend/public/data",
+    )
+    ap.add_argument("--input", default="messages.json", help="Path to messages.json")
+    ap.add_argument(
+        "--topics-out-dir",
+        default="analysis/out_topics",
+        help="Where to store generated topics/segments if run",
+    )
+    ap.add_argument(
+        "--segments",
+        default="analysis/out_topics/segments_with_topics.json",
+        help="Path to segments_with_topics.json",
+    )
+    ap.add_argument(
+        "--topics",
+        default="analysis/out_topics/topic_stats.json",
+        help="Path to topic_stats.json",
+    )
+    ap.add_argument(
+        "--enriched",
+        default="analysis/out_frontend/enriched_messages.jsonl",
+        help="Output path for enriched_messages.jsonl",
+    )
+    ap.add_argument(
+        "--awards",
+        default="analysis/out_frontend/users_awards.json",
+        help="Path to users_awards.json (optional merge)",
+    )
+    ap.add_argument(
+        "--topic-labels",
+        default="analysis/out_frontend/topics_labels_extra.json",
+        help="Path to topics_labels_extra.json (optional merge)",
+    )
+    ap.add_argument(
+        "--out",
+        default="analysis/out_frontend",
+        help="Intermediate output directory for frontend assets",
+    )
+    ap.add_argument(
+        "--front-data-dir",
+        default="frontend/public/data",
+        help="Destination directory for the frontend JSON files",
+    )
+    ap.add_argument(
+        "--force-enrich",
+        action="store_true",
+        help="Re-run message enrichment even if the output already exists",
+    )
+    ap.add_argument(
+        "--force-topics",
+        action="store_true",
+        help="Re-run chat_topics_dashscope even if topic files exist",
+    )
+    ap.add_argument(
+        "--yes",
+        action="store_true",
+        help="Run non-interactively (skip confirmations)",
+    )
+    ap.add_argument(
+        "--revival-gap-hours",
+        type=float,
+        default=24.0,
+        help="Gap in hours to count a topic revival",
+    )
+    ap.add_argument(
+        "--min-messages-for-keywords",
+        type=int,
+        default=100,
+        help="Minimum messages required to extract keywords",
+    )
+    ap.add_argument(
+        "--keywords-topk",
+        type=int,
+        default=30,
+        help="Top K keywords per topic",
+    )
+    ap.add_argument(
+        "--stopwords-path",
+        default=None,
+        help="Optional stopwords file for keyword extraction",
+    )
+    ap.add_argument(
+        "--chat-api-key",
+        default=os.environ.get("DASHSCOPE_API_KEY", None),
+        help="DashScope API key (env DASHSCOPE_API_KEY also respected)",
+    )
+    ap.add_argument(
+        "--chat-extra-args",
+        nargs=argparse.REMAINDER,
+        default=None,
+        help="Extra args forwarded to chat_topics_dashscope (advanced)",
+    )
+
+    args = ap.parse_args()
+
+    input_path = Path(args.input)
+    topics_out_dir = Path(args.topics_out_dir)
+    segments_path = Path(args.segments)
+    topics_path = Path(args.topics)
+    enriched_path = Path(args.enriched)
+    awards_path = Path(args.awards)
+    topic_labels_path = Path(args.topic_labels)
+    out_dir = Path(args.out)
+    front_data_dir = Path(args.front_data_dir)
+    stopwords_path = Path(args.stopwords_path) if args.stopwords_path else None
+
+    print("[0] Planned run with the following settings:")
+    print(f"    messages:      {input_path}")
+    print(f"    topics out:    {topics_out_dir}")
+    print(f"    segments:      {segments_path}")
+    print(f"    topics:        {topics_path}")
+    print(f"    enriched out:  {enriched_path}")
+    print(f"    frontend out:  {out_dir}")
+    print(f"    copy target:   {front_data_dir}")
+    print(f"    awards merge:  {awards_path} (if exists)")
+    print(f"    topic labels:  {topic_labels_path} (if exists)")
+
+    if not args.yes and not confirm("Continue with these settings?"):
+        print("Aborted by user.")
+        return
+
+    # Basic existence checks (messages only); topics/segments handled below
+    if not input_path.exists():
+        raise FileNotFoundError(f"Missing required messages.json: {input_path}")
+
+    # Ensure topics/segments exist, otherwise run chat_topics_dashscope
+    topics_ready = segments_path.exists() and topics_path.exists()
+    if not topics_ready or args.force_topics:
+        print("[chat-topics] Generating topics/segments...")
+        topics_out_dir.mkdir(parents=True, exist_ok=True)
+        run_chat_topics(
+            input_path=input_path,
+            out_dir=topics_out_dir,
+            api_key=args.chat_api_key,
+            extra_args=args.chat_extra_args,
+        )
+        segments_path = topics_out_dir / "segments_with_topics.json"
+        topics_path = topics_out_dir / "topic_stats.json"
+        print(f"[chat-topics] Done. segments={segments_path} topics={topics_path}")
+    else:
+        print(f"[chat-topics] Reusing existing topics: {segments_path}, {topics_path}")
+
+    print("[1] Enriching messages...")
+    if enriched_path.exists() and not args.force_enrich:
+        print(f"    Reusing existing enriched file: {enriched_path}")
+    else:
+        _, messages = load_messages(str(input_path))
+        segments = load_segments(str(segments_path))
+        stats = enrich_messages(messages, segments, str(enriched_path))
+        print(f"    Enrichment stats: {stats}")
+
+    build_frontend_assets(
+        input_path=input_path,
+        enriched_path=enriched_path,
+        segments_path=segments_path,
+        topics_path=topics_path,
+        awards_path=awards_path,
+        topic_labels_path=topic_labels_path,
+        out_dir=out_dir,
+        revival_gap_hours=args.revival_gap_hours,
+        min_messages_for_keywords=args.min_messages_for_keywords,
+        keywords_topk=args.keywords_topk,
+        stopwords_path=stopwords_path,
+    )
+    print(f"[done] Frontend assets written to {out_dir}")
+
+    copied = copy_outputs(out_dir, front_data_dir, REQUIRED_FILES)
+    print(f"[done] Copied {len(copied)} files to {front_data_dir}")
+    for path in copied:
+        print(f"    - {path}")
+
+    if not args.yes:
+        print("All steps completed.")
+
+
+if __name__ == "__main__":
+    main()
+

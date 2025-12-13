@@ -12,6 +12,24 @@
 4. **LLM 跑批**（可选）：生成用户奖项和话题分类/情绪
 5. **前端数据生成**：汇总所有数据生成前端 JSON
 
+## 一键运行并同步前端
+
+新增辅助脚本 `analysis/run_pipeline.py`，用默认参数跑完消息打标与前端数据生成，并将产物直接复制到 `frontend/public/data`。
+
+```bash
+# 交互式运行（沿用默认路径）
+python -m analysis.run_pipeline
+
+# 非交互/CI 场景
+python -m analysis.run_pipeline --yes
+```
+
+要点：
+- 依赖已有的 `analysis/out_topics/segments_with_topics.json` 与 `topic_stats.json`；缺失时脚本会报错提醒先跑聚类。
+- 如果存在 `analysis/out_frontend/enriched_messages.jsonl` 会复用，可加 `--force-enrich` 重新生成。
+- 生成的前端文件仍保存在 `analysis/out_frontend/`，同时会复制到 `frontend/public/data/`。
+- 可用 `--front-data-dir` 指定前端数据目录，其他参数（如关键词阈值）与 `build_frontend_data` 一致。
+
 ## 前置条件
 
 ### 1. 话题聚类（如果尚未完成）

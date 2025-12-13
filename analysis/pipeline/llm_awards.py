@@ -178,7 +178,25 @@ def main():
     ap.add_argument(
         "--model",
         default=None,
-        help="Model name (or set OPENAI_MODEL, default: gpt-4o-mini)",
+        help="Model name (or set OPENAI_MODEL, default: deepseek-v3.2)",
+    )
+    ap.add_argument(
+        "--rate-limit-delay",
+        type=float,
+        default=None,
+        help="Rate limit delay in seconds (or set via LLMClient default: 0.1)",
+    )
+    ap.add_argument(
+        "--max-retries",
+        type=int,
+        default=None,
+        help="Maximum retry attempts (or set via LLMClient default: 3)",
+    )
+    ap.add_argument(
+        "--retry-delay",
+        type=float,
+        default=None,
+        help="Base retry delay in seconds (or set via LLMClient default: 1.0)",
     )
 
     args = ap.parse_args()
@@ -222,6 +240,9 @@ def main():
         api_key=args.api_key,
         base_url=args.base_url,
         model=args.model,
+        max_retries=args.max_retries,
+        retry_delay=args.retry_delay,
+        rate_limit_delay=args.rate_limit_delay,
     )
 
     # Generate awards

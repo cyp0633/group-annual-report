@@ -11,7 +11,7 @@ Output: topics_labels_extra.json with category and sentiment_score
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from .io import load_topic_stats, write_json
 from .llm_client import LLMClient
@@ -112,22 +112,48 @@ def main():
     ap.add_argument(
         "--model",
         default=None,
-        help="Model name (or set OPENAI_MODEL, default: gpt-4o-mini)",
+        help="Model name (or set OPENAI_MODEL, default: deepseek-v3.2)",
+    )
+    ap.add_argument(
+        "--rate-limit-delay",
+        type=float,
+        default=None,
+        help="Rate limit delay in seconds (or set via LLMClient default: 0.1)",
+    )
+    ap.add_argument(
+        "--max-retries",
+        type=int,
+        default=None,
+        help="Maximum retry attempts (or set via LLMClient default: 3)",
+    )
+    ap.add_argument(
+        "--retry-delay",
+        type=float,
+        default=None,
+        help="Base retry delay in seconds (or set via LLMClient default: 1.0)",
     )
 
     args = ap.parse_args()
 
-    print(f"[1] Loading topics...")
+    print("[1] Loading topics...")
     topic_stats = load_topic_stats(args.topics)
 
     # Filter topics
     topics_to_process = []
+    topics_missing_labels = []
     for topic_id, stats in topic_stats.items():
         if args.skip_noise and topic_id == -1:
             continue
         if "title" not in stats or "summary" not in stats:
+            topics_missing_labels.append(topic_id)
             continue  # Skip topics without labels
         topics_to_process.append((topic_id, stats))
+    
+    # Warn if topics are missing labels
+    if topics_missing_labels:
+        print(f"[WARNING] {len(topics_missing_labels)} topics missing title/summary (skipped):")
+        print(f"    Topic IDs: {topics_missing_labels[:10]}{'...' if len(topics_missing_labels) > 10 else ''}")
+        print("    Hint: Re-run chat_topics_dashscope.py without --no-labels to generate topic labels.")
 
     if args.max_topics:
         topics_to_process = topics_to_process[:args.max_topics]
@@ -146,6 +172,9 @@ def main():
         api_key=args.api_key,
         base_url=args.base_url,
         model=args.model,
+        max_retries=args.max_retries,
+        retry_delay=args.retry_delay,
+        rate_limit_delay=args.rate_limit_delay,
     )
 
     # Generate labels

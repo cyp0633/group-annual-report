@@ -18,7 +18,15 @@ from .io import (
     parse_ts,
     write_json,
 )
-from .stats import build_social_graph, compute_user_stats, enrich_topics
+from .keywords import compute_topic_keywords
+from .stats import (
+    build_social_graph,
+    compute_global_stats,
+    compute_topic_metrics_extra,
+    compute_user_persona,
+    compute_user_stats,
+    enrich_topics,
+)
 
 
 def load_enriched_messages(path: str) -> List[Dict[str, Any]]:
@@ -146,6 +154,29 @@ def main():
         default="analysis/out_frontend",
         help="Output directory",
     )
+    ap.add_argument(
+        "--revival-gap-hours",
+        type=float,
+        default=24.0,
+        help="Gap in hours to consider topic revival (default: 24.0)",
+    )
+    ap.add_argument(
+        "--min-messages-for-keywords",
+        type=int,
+        default=100,
+        help="Minimum messages required to extract keywords (default: 100)",
+    )
+    ap.add_argument(
+        "--keywords-topk",
+        type=int,
+        default=30,
+        help="Number of top keywords to extract per topic (default: 30)",
+    )
+    ap.add_argument(
+        "--stopwords-path",
+        default=None,
+        help="Path to stopwords file (optional)",
+    )
 
     args = ap.parse_args()
 
@@ -169,10 +200,33 @@ def main():
             if topic_id in enriched_topics:
                 enriched_topics[topic_id].update(labels)
 
-    print("[4] Building frontend files...")
+    print("[4] Computing additional statistics...")
+    global_stats = compute_global_stats(messages, enriched_messages)
+    topic_metrics_extra = compute_topic_metrics_extra(
+        topic_stats,
+        enriched_messages,
+        segments,
+        revival_gap_hours=args.revival_gap_hours,
+    )
+    user_persona = compute_user_persona(
+        enriched_messages,
+        topic_stats,
+        segments,
+    )
+    topic_keywords = compute_topic_keywords(
+        enriched_messages,
+        topic_stats,
+        min_messages_for_keywords=args.min_messages_for_keywords,
+        keywords_topk=args.keywords_topk,
+        stopwords_path=args.stopwords_path,
+    )
+
+    print("[5] Building frontend files...")
     ensure_dir(args.out)
 
     meta = build_meta(group_id, messages, topic_stats, enriched_messages)
+    # Add flag indicating additional stats are available
+    meta["has_global_stats"] = True
     write_json(f"{args.out}/meta.json", meta)
 
     timeline = build_timeline(enriched_topics)
@@ -186,12 +240,31 @@ def main():
     search_index = build_search_index(enriched_topics)
     write_json(f"{args.out}/search_index.json", search_index)
 
+    # Write new statistics files
+    write_json(f"{args.out}/global_stats.json", global_stats)
+    
+    # Convert topic_metrics_extra to string-keyed dict for JSON compatibility
+    topic_metrics_extra_str = {str(k): v for k, v in topic_metrics_extra.items()}
+    write_json(f"{args.out}/topic_metrics_extra.json", topic_metrics_extra_str)
+    
+    # Convert user_persona to string-keyed dict (consistent with users.json)
+    user_persona_str = {str(k): v for k, v in user_persona.items()}
+    write_json(f"{args.out}/user_persona.json", user_persona_str)
+    
+    # Convert topic_keywords to string-keyed dict
+    topic_keywords_str = {str(k): v for k, v in topic_keywords.items()}
+    write_json(f"{args.out}/topic_keywords.json", topic_keywords_str)
+
     print(f"[done] Frontend data written to {args.out}/")
     print("    - meta.json")
     print("    - timeline.json")
     print("    - users.json")
     print("    - graph_data.json")
     print("    - search_index.json")
+    print("    - global_stats.json")
+    print("    - topic_metrics_extra.json")
+    print("    - user_persona.json")
+    print("    - topic_keywords.json")
 
 
 if __name__ == "__main__":

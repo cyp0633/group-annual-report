@@ -39,11 +39,20 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         const metaData = await metaRes.json();
-        const timelineData = await timelineRes.json();
+        const rawTimelineData = await timelineRes.json();
         const usersData = await usersRes.json();
 
+        // Transform raw timeline data to match Topic interface
+        // Fix field mismatches: messages -> message_count, participants_count -> participant_count
+        const transformedTimeline: Topic[] = Array.isArray(rawTimelineData) ? rawTimelineData.map((item: any) => ({
+          ...item,
+          message_count: item.messages || item.message_count || 0,
+          participant_count: item.participants_count || item.participant_count || 0,
+          participants: item.participants || [] 
+        })) : [];
+
         setMeta(metaData);
-        setTimeline(timelineData);
+        setTimeline(transformedTimeline);
         setUsers(usersData);
       } catch (err) {
         console.error("Data loading error:", err);

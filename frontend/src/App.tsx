@@ -4,11 +4,13 @@ import Landing from './pages/Landing';
 import Timeline from './pages/Timeline';
 import PersonalReport from './pages/PersonalReport';
 import SocialGraph from './pages/SocialGraph';
+import SpotlightSearch from './components/SpotlightSearch';
 
 function App() {
   return (
     <DataProvider>
       <Router>
+        <SpotlightSearch />
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/timeline" element={<Timeline />} />

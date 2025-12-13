@@ -1,7 +1,31 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useData } from '../contexts/DataContext';
 import { Link } from 'react-router-dom';
 import TopicGalaxy from '../components/TopicGalaxy';
+import { useInView, useMotionValue, useSpring } from 'framer-motion';
+
+const AnimatedNumber = ({ value }: { value: number }) => {
+  const ref = useRef<HTMLSpanElement>(null);
+  const motionValue = useMotionValue(0);
+  const springValue = useSpring(motionValue, { damping: 50, stiffness: 100 });
+  const isInView = useInView(ref, { once: true, margin: "-100px" });
+
+  useEffect(() => {
+    if (isInView) {
+      motionValue.set(value);
+    }
+  }, [isInView, value, motionValue]);
+
+  useEffect(() => {
+    springValue.on("change", (latest) => {
+      if (ref.current) {
+        ref.current.textContent = Math.round(latest).toLocaleString();
+      }
+    });
+  }, [springValue]);
+
+  return <span ref={ref}>0</span>;
+};
 
 const Landing: React.FC = () => {
   const { meta, timeline, isLoading } = useData();
@@ -28,17 +52,30 @@ const Landing: React.FC = () => {
         </h1>
         
         <p className="text-xl md:text-2xl text-gray-400 mb-12 font-light drop-shadow-md">
-          穿越 {meta?.total_messages.toLocaleString()} 条消息的星河，<br/>
-          重温 {meta?.total_topics} 个难忘瞬间。
+          穿越 <span className="font-mono text-cyan-300 font-bold"><AnimatedNumber value={meta?.total_messages || 0} /></span> 条消息的星河，<br/>
+          重温 <span className="font-mono text-purple-300 font-bold"><AnimatedNumber value={meta?.total_topics || 0} /></span> 个难忘瞬间。
         </p>
 
-        <div className="flex gap-6 justify-center pointer-events-auto"> {/* Re-enable pointer events for buttons */}
-          <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)]">
+        <div className="flex flex-col md:flex-row gap-6 justify-center items-center pointer-events-auto"> {/* Re-enable pointer events for buttons */}
+          <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full md:w-auto">
             开启旅程
           </Link>
-          <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm">
-            查看我的报告
-          </Link>
+          <div className="flex gap-4 w-full md:w-auto justify-center">
+            <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap">
+              我的报告
+            </Link>
+            <button 
+              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'k', metaKey: true}))}
+              className="px-4 py-4 border border-white/20 text-gray-400 rounded-full hover:text-white hover:bg-white/10 transition-colors backdrop-blur-sm"
+              title="搜索 (Cmd+K)"
+            >
+              🔍
+            </button>
+          </div>
+        </div>
+        
+        <div className="mt-8 text-xs text-gray-600 font-mono">
+           Cmd/Ctrl + K 随时搜索
         </div>
       </div>
     </div>
@@ -46,4 +83,3 @@ const Landing: React.FC = () => {
 };
 
 export default Landing;
-

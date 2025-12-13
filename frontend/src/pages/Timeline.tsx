@@ -1,16 +1,52 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { useData } from '../contexts/DataContext';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import TimelineItem from '../components/TimelineItem';
+import StreamgraphNavigator from '../components/viz/StreamgraphNavigator';
+import TopicDetailModal from '../components/TopicDetailModal';
 import type { Topic } from '../types/data';
+import { ChevronDown } from 'lucide-react';
 
 const Timeline: React.FC = () => {
   const { timeline, users, isLoading } = useData();
+  const [expandedMonths, setExpandedMonths] = useState<Record<string, boolean>>({});
+  const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
+  const monthRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Handle URL Query Params
+  useEffect(() => {
+    if (!isLoading && timeline.length > 0) {
+      const topicId = searchParams.get('topic_id');
+      if (topicId) {
+        const topic = timeline.find(t => t.topic_id === Number(topicId));
+        if (topic) {
+          setSelectedTopic(topic);
+          // Also expand the month if needed and scroll?
+          // That's complex, maybe later. Modal is enough.
+        }
+      }
+    }
+  }, [searchParams, isLoading, timeline]);
+
+  // Handle Modal Close: clear URL param
+  const handleCloseModal = () => {
+     setSelectedTopic(null);
+     setSearchParams({});
+  };
+
+  const handleSelectTopic = (topic: Topic) => {
+     setSelectedTopic(topic);
+     setSearchParams({ topic_id: String(topic.topic_id) });
+  };
 
   // Group by month
   const groupedTimeline = useMemo(() => {
     const groups: Record<string, Topic[]> = {};
-    timeline.forEach(topic => {
+    const sorted = [...timeline].sort((a, b) => new Date(a.start_ts).getTime() - new Date(b.start_ts).getTime());
+    
+    sorted.forEach(topic => {
       const date = new Date(topic.start_ts);
       const key = `${date.getFullYear()}年${date.getMonth() + 1}月`;
       if (!groups[key]) groups[key] = [];
@@ -19,12 +55,28 @@ const Timeline: React.FC = () => {
     return groups;
   }, [timeline]);
 
+  const scrollToMonth = (month: string) => {
+    const el = monthRefs.current[month];
+    if (el) {
+      const y = el.getBoundingClientRect().top + window.scrollY - 100; // Offset for sticky header
+      window.scrollTo({ top: y, behavior: 'smooth' });
+    }
+  };
+
+  const toggleMonth = (month: string) => {
+    setExpandedMonths(prev => ({ ...prev, [month]: !prev[month] }));
+  };
+
+  const isMajorTopic = (t: Topic) => {
+    return t.message_count > 30 || t.participant_count > 5 || (t.intensity || 0) > 1.0; 
+  };
+
   if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center">Loading History...</div>;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
+    <div className="min-h-screen bg-slate-950 text-white font-sans selection:bg-cyan-500/30">
       {/* Navbar */}
-      <nav className="fixed top-0 left-0 w-full bg-black/50 backdrop-blur-md border-b border-white/5 z-50 px-6 py-4 flex justify-between items-center">
+      <nav className="fixed top-0 left-0 w-full bg-black/80 backdrop-blur-md border-b border-white/5 z-50 px-6 py-4 flex justify-between items-center">
         <Link to="/" className="text-xl font-black tracking-tighter hover:text-cyan-400 transition-colors">
           2025 REWIND
         </Link>
@@ -36,41 +88,109 @@ const Timeline: React.FC = () => {
       </nav>
 
       <div className="container mx-auto px-4 pt-24 pb-20 max-w-4xl">
+        
+        {/* Navigator Chart */}
+        <div className="mb-12">
+            <h2 className="text-2xl font-bold mb-6 text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">
+              2025 年度时间流
+            </h2>
+            <StreamgraphNavigator topics={timeline} onMonthClick={scrollToMonth} />
+            <p className="text-xs text-gray-500 text-center mt-2">
+              点击图表可跳转至对应月份
+            </p>
+        </div>
+
         <div className="space-y-16">
-          {Object.entries(groupedTimeline).map(([month, topics]) => (
-            <div key={month} className="relative">
-              {/* Month Header - Sticky */}
-              <div className="sticky top-20 z-30 mb-8">
-                <div className="inline-block bg-cyan-950/80 backdrop-blur text-cyan-400 px-4 py-1 rounded-full text-sm font-mono border border-cyan-500/30 shadow-[0_0_15px_rgba(34,211,238,0.2)]">
-                  {month}
+          {Object.entries(groupedTimeline).map(([month, topics]) => {
+            const majorTopics = topics.filter(isMajorTopic);
+            const minorTopics = topics.filter(t => !isMajorTopic(t));
+            const isExpanded = expandedMonths[month];
+            
+            const displayTopics = (majorTopics.length > 0) ? majorTopics : topics.slice(0, 3);
+            const hiddenCount = topics.length - displayTopics.length;
+
+            return (
+              <div 
+                key={month} 
+                className="relative" 
+                ref={el => { monthRefs.current[month] = el; }}
+              >
+                {/* Month Header - Sticky */}
+                <div className="sticky top-20 z-40 mb-8 pointer-events-none">
+                  <div className="inline-block pointer-events-auto bg-cyan-950/90 backdrop-blur text-cyan-400 px-4 py-1 rounded-full text-sm font-mono border border-cyan-500/30 shadow-[0_0_15px_rgba(34,211,238,0.2)]">
+                    {month}
+                  </div>
+                </div>
+
+                {/* Timeline Line */}
+                <div className="absolute left-[23px] top-10 bottom-0 w-0.5 bg-gradient-to-b from-cyan-500/50 via-slate-800 to-transparent"></div>
+
+                {/* Items */}
+                <div className="space-y-8 pl-16">
+                  {displayTopics.map((topic, idx) => (
+                    <TimelineItem 
+                      key={topic.topic_id} 
+                      topic={topic} 
+                      users={users} 
+                      index={idx}
+                      onClick={handleSelectTopic}
+                    />
+                  ))}
+
+                  {/* Minor Topics Expansion */}
+                  {hiddenCount > 0 && !isExpanded && (
+                    <button 
+                      onClick={() => toggleMonth(month)}
+                      className="group flex items-center gap-2 text-xs text-gray-500 hover:text-cyan-400 transition-colors bg-black/20 px-4 py-2 rounded-lg border border-white/5 hover:border-cyan-500/20 w-full md:w-auto"
+                    >
+                      <ChevronDown size={14} className="group-hover:animate-bounce" />
+                      展开另外 {hiddenCount} 个次要话题...
+                    </button>
+                  )}
+
+                  {/* Expanded Items */}
+                  {isExpanded && minorTopics.length > 0 && (
+                     <div className="space-y-3 pl-4 border-l border-white/5 animate-in fade-in slide-in-from-top-4 duration-500 mt-4">
+                        <div className="text-[10px] font-mono text-gray-600 mb-2 uppercase tracking-wider">其他话题</div>
+                        {minorTopics.map((topic, idx) => (
+                          <div key={topic.topic_id} className="opacity-60 hover:opacity-100 transition-opacity">
+                              <TimelineItem 
+                                key={topic.topic_id} 
+                                topic={topic} 
+                                users={users} 
+                                index={idx + 100} 
+                                onClick={handleSelectTopic}
+                                compact={true}
+                              />
+                          </div>
+                        ))}
+                        <button 
+                          onClick={() => toggleMonth(month)}
+                          className="text-xs text-gray-600 hover:text-gray-400 py-3 w-full text-left"
+                        >
+                          收起列表
+                        </button>
+                     </div>
+                  )}
                 </div>
               </div>
-
-              {/* Timeline Line */}
-              <div className="absolute left-[23px] top-10 bottom-0 w-0.5 bg-gradient-to-b from-cyan-500/50 via-slate-800 to-transparent"></div>
-
-              {/* Items */}
-              <div className="space-y-8 pl-16">
-                {topics.map((topic, idx) => (
-                  <TimelineItem 
-                    key={topic.topic_id} 
-                    topic={topic} 
-                    users={users} 
-                    index={idx}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         
         <div className="text-center text-gray-500 mt-20 pb-10">
           - End of 2025 -
         </div>
+
+        {/* Modal */}
+        <TopicDetailModal 
+          topic={selectedTopic} 
+          users={users} 
+          onClose={handleCloseModal} 
+        />
       </div>
     </div>
   );
 };
 
 export default Timeline;
-

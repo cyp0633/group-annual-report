@@ -1,0 +1,1758 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+chat_topics_dashscope.py
+
+从 QQ 群聊 JSON（group_id + messages 数组）做：
+1) 合并连发 -> utterances
+2) 用 DashScope text-embedding-v4 对 utterances 向量化（落盘 memmap，支持断点复用）
+3) 时间硬边界 + 语义软边界 -> 切成 segments
+4) 关键改动：对每个 segment 构造“压缩文本”后再次调用 text-embedding-v4 得到 segment 向量
+5) UMAP 降维 + HDBSCAN 聚类（或 fallback DBSCAN）
+6) 可选：用 qwen3-rerank 做 topic 合并去碎片
+7) 导出 segments_with_topics.json / topic_stats.json /（可选）merged_topic_map.json
+
+依赖：
+  pip install numpy scikit-learn requests
+可选（强烈建议）：
+  pip install umap-learn hdbscan
+"""
+
+import os
+import re
+import json
+import time
+import argparse
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import requests
+from openai import OpenAI
+
+
+# ----------------------------
+# DashScope endpoints
+# ----------------------------
+DASHSCOPE_EMBED_URL = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/text-embedding/text-embedding"
+DASHSCOPE_RERANK_URL = (
+    "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+)
+
+
+# ----------------------------
+# Text normalization
+# ----------------------------
+_re_ws = re.compile(r"\s+")
+_re_url = re.compile(r"(https?://\S+|www\.\S+)")
+_re_at = re.compile(r"@[\w\-\u4e00-\u9fff]+")
+_re_emoji_like = re.compile(r"\[[^\]]{1,12}\]")  # e.g. [图片] [表情]
+_re_long_punct = re.compile(r"([!?。！？,.，…])\1{2,}")
+_re_low_info = re.compile(
+    r"^(?:"
+    r"[!?？。…]+|"
+    r"(?:哈){2,}|"
+    r"(?:草){1,3}|"
+    r"(?:嗯|哦|啊|唉|诶|欸|额|呃){1,4}|"
+    r"(?:好|行|可以|确实|是的|对|ok|OK|kk|Kk|kkk|666|6){1,2}"
+    r")$"
+)
+_re_role_tag = re.compile(r"【[^】]{1,10}】")  # 【发言】【引用】【回复对象】等
+
+
+def normalize_text(s: str) -> str:
+    if not s:
+        return ""
+    s = str(s).strip()
+    s = _re_url.sub(" <URL> ", s)
+    s = _re_at.sub(" <AT> ", s)
+    s = _re_emoji_like.sub(" <EMOJI> ", s)
+    s = _re_ws.sub(" ", s)
+    s = _re_long_punct.sub(r"\1\1", s)
+    return s.strip()
+
+
+def parse_ts(ts: str) -> datetime:
+    return datetime.fromisoformat(ts)  # "YYYY-mm-dd HH:MM:SS"
+
+
+def l2_normalize(x: np.ndarray, eps: float = 1e-12) -> np.ndarray:
+    n = np.linalg.norm(x, axis=1, keepdims=True)
+    return x / np.maximum(n, eps)
+
+
+def safe_text(t: str) -> str:
+    t = (t or "").strip()
+    return t if t else "（空）"
+
+
+def strip_role_markers(t: str) -> str:
+    """
+    去掉 utterance 文本里的结构标记（【发言】/【引用】/【回复对象】等），
+    让“低信息识别/信息量评分”聚焦真实内容。
+    """
+    t = (t or "").strip()
+    if not t:
+        return ""
+    t = _re_role_tag.sub("", t)
+    # 保留占位符本身（<URL>/<AT>/<EMOJI>），交给 normalize_text 进一步处理
+    t = _re_ws.sub(" ", t).strip()
+    return t
+
+
+def is_low_info_text(t: str) -> bool:
+    """
+    粗粒度过滤“水词/复读”：避免 segment embedding 被大量“确实/哈哈/？”这种淹没。
+    只在构造 segment 压缩文本时用，不影响原始消息内容。
+    """
+    t = strip_role_markers(t)
+    t = normalize_text(t).strip()
+    if not t:
+        return True
+    # 低信息短句
+    if len(t) <= 6 and _re_low_info.match(t):
+        return True
+    # 纯标点 / 纯URL占位也视为低信息
+    if all(ch in "!?？。…,.，" for ch in t):
+        return True
+    if t in ("<URL>", "<AT>", "<EMOJI>"):
+        return True
+    return False
+
+
+def segment_is_low_info(seg_text: str, min_chars: int = 10) -> bool:
+    """
+    segment 级低信息判断：用于把“草/6/确实/…”这类段落直接打回噪声(-1)，
+    避免它们形成巨大“垃圾topic”（即使在 embedding 空间它们也会很内聚）。
+    """
+    t = strip_role_markers(seg_text)
+    t = normalize_text(t)
+    if not t:
+        return True
+    if len(t) < int(min_chars):
+        return True
+    # 过滤“几乎全是占位符”的情况
+    if t.replace("<URL>", "").replace("<AT>", "").replace("<EMOJI>", "").strip() == "":
+        return True
+    # 很短且匹配低信息模式
+    if len(t) <= 12 and _re_low_info.match(t):
+        return True
+    return False
+
+
+# ----------------------------
+# Data structures
+# ----------------------------
+@dataclass
+class Utterance:
+    start_ts: datetime
+    end_ts: datetime
+    sender_qq: int
+    sender_nickname: str
+    seqs: List[int]
+    text: str
+    msg_count: int
+
+
+@dataclass
+class Segment:
+    start_ts: datetime
+    end_ts: datetime
+    utter_idx: List[int]
+    msg_count: int
+    participants: List[int]
+    text_preview: str
+    topic_id: int = -1
+
+
+# ----------------------------
+# IO
+# ----------------------------
+def load_messages(path: str) -> Tuple[int, List[Dict[str, Any]]]:
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return int(data.get("group_id", -1)), list(data.get("messages", []))
+
+
+def build_seq_lookup(messages: List[Dict[str, Any]]) -> Dict[int, str]:
+    seq_to_text: Dict[int, str] = {}
+    for m in messages:
+        seq = m.get("seq")
+        if seq is None:
+            continue
+        t = normalize_text(m.get("content", ""))
+        if t:
+            seq_to_text[int(seq)] = t
+    return seq_to_text
+
+
+def message_to_text(m: Dict[str, Any], seq_to_text: Dict[int, str]) -> str:
+    content = normalize_text(m.get("content", ""))
+    quote_text = normalize_text(m.get("quote_text", ""))  # may be missing
+    if not quote_text:
+        qseq = m.get("quote_seq")
+        if qseq is not None:
+            quote_text = seq_to_text.get(int(qseq), "")
+
+    reply_text = ""
+    rseq = m.get("reply_seq")
+    if rseq is not None:
+        reply_text = seq_to_text.get(int(rseq), "")
+
+    parts = []
+    if quote_text:
+        parts.append(f"【引用】{quote_text}")
+    if reply_text and reply_text != quote_text:
+        parts.append(f"【回复对象】{reply_text}")
+    if content:
+        parts.append(f"【发言】{content}")
+    return "\n".join(parts).strip()
+
+
+# ----------------------------
+# Utterance building (merge bursts)
+# ----------------------------
+def build_utterances(
+    messages: List[Dict[str, Any]],
+    seq_to_text: Dict[int, str],
+    merge_seconds: int = 45,
+    max_utter_chars: int = 1200,
+) -> List[Utterance]:
+    messages_sorted = sorted(
+        messages, key=lambda m: (m.get("timestamp", ""), int(m.get("seq", 0) or 0))
+    )
+
+    utts: List[Utterance] = []
+    cur: Optional[Utterance] = None
+
+    for m in messages_sorted:
+        ts_raw = m.get("timestamp")
+        if not ts_raw:
+            continue
+        try:
+            ts = parse_ts(ts_raw)
+        except Exception:
+            continue
+
+        sender = int(m.get("sender_qq", -1))
+        nick = str(m.get("sender_nickname", "") or "")
+        seq = int(m.get("seq", -1) or -1)
+
+        text = message_to_text(m, seq_to_text)
+        if not text:
+            continue
+
+        if cur is None:
+            cur = Utterance(ts, ts, sender, nick, [seq], text, 1)
+            continue
+
+        gap = (ts - cur.end_ts).total_seconds()
+        same_sender = sender == cur.sender_qq
+
+        if same_sender and gap <= merge_seconds and len(cur.text) < max_utter_chars:
+            cur.end_ts = ts
+            cur.seqs.append(seq)
+            cur.msg_count += 1
+            cur.text = (cur.text + "\n" + text).strip()
+        else:
+            utts.append(cur)
+            cur = Utterance(ts, ts, sender, nick, [seq], text, 1)
+
+    if cur is not None:
+        utts.append(cur)
+
+    return utts
+
+
+# ----------------------------
+# DashScope HTTP helpers
+# ----------------------------
+class DashScopeClient:
+    def __init__(self, api_key: str, timeout: int = 120, max_retries: int = 8):
+        self.api_key = api_key
+        self.timeout = timeout
+        self.max_retries = max_retries
+
+    def _post_json(self, url: str, payload: dict) -> dict:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        last_err = None
+        for attempt in range(self.max_retries):
+            try:
+                resp = requests.post(
+                    url, headers=headers, json=payload, timeout=self.timeout
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    wait = min(30.0, (2**attempt) + float(np.random.rand()))
+                    time.sleep(wait)
+                    continue
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:800]}")
+            except Exception as e:
+                last_err = e
+                wait = min(30.0, (2**attempt) + float(np.random.rand()))
+                time.sleep(wait)
+        raise RuntimeError(f"DashScope request failed after retries: {last_err}")
+
+    def embed(
+        self,
+        texts: List[str],
+        model: str = "text-embedding-v4",
+        dimension: Optional[int] = 768,
+    ) -> np.ndarray:
+        """
+        DashScope services embedding 接口：input.texts
+        注意：该接口对“列表输入”通常要求单次 <= 10 条（建议 batch <= 10）
+        """
+        if not texts:
+            raise ValueError("embed(): texts is empty")
+
+        texts = [safe_text(t) for t in texts]
+
+        payload = {
+            "model": model,
+            "input": {"texts": texts},
+            "parameters": {"output_type": "dense"},
+        }
+        if dimension is not None:
+            payload["parameters"]["dimension"] = int(dimension)
+
+        data = self._post_json(DASHSCOPE_EMBED_URL, payload)
+
+        embs = data.get("output", {}).get("embeddings", [])
+        if not embs:
+            raise RuntimeError(f"Unexpected embedding response: {str(data)[:800]}")
+
+        # 兼容字段：embedding 或 vector
+        embs_sorted = sorted(embs, key=lambda x: int(x.get("text_index", 0)))
+        rows = []
+        for e in embs_sorted:
+            vec = e.get("embedding", None)
+            if vec is None:
+                vec = e.get("vector", None)
+            if vec is None:
+                raise RuntimeError(f"Missing embedding/vector field in: {e.keys()}")
+            rows.append(vec)
+
+        vecs = np.array(rows, dtype=np.float32)
+        vecs = l2_normalize(vecs)
+        return vecs
+
+    def rerank(
+        self,
+        query: str,
+        documents: List[str],
+        model: str = "qwen3-rerank",
+        top_n: Optional[int] = None,
+        return_documents: bool = False,
+        instruct: Optional[str] = "根据查询筛选相关文档",
+    ) -> List[Tuple[int, float]]:
+        params: Dict[str, Any] = {"return_documents": bool(return_documents)}
+        if top_n is not None:
+            params["top_n"] = int(top_n)
+        if instruct:
+            params["instruct"] = instruct
+
+        payload = {
+            "model": model,
+            "input": {
+                "query": safe_text(query),
+                "documents": [safe_text(d) for d in documents],
+            },
+            "parameters": params,
+        }
+        data = self._post_json(DASHSCOPE_RERANK_URL, payload)
+        outp = data.get("output", {}) or {}
+
+        out: List[Tuple[int, float]] = []
+
+        # 兼容格式 A：output.sorted_documents = [{index/..., score, text?...}, ...]
+        sd = outp.get("sorted_documents", None)
+        if isinstance(sd, list) and sd:
+            for item in sd:
+                score = float(item.get("score", item.get("relevance_score", 0.0)))
+                idx = item.get(
+                    "index", item.get("doc_index", item.get("document_index", None))
+                )
+                if idx is None:
+                    txt = item.get("text", None)
+                    if txt is not None:
+                        try:
+                            idx = documents.index(txt)
+                        except ValueError:
+                            idx = None
+                if idx is not None:
+                    out.append((int(idx), score))
+
+        # 兼容格式 B：output.results = [{index, relevance_score}, ...]
+        if not out:
+            results = outp.get("results", None)
+            if isinstance(results, list) and results:
+                for item in results:
+                    idx = item.get("index", None)
+                    score = item.get("relevance_score", item.get("score", None))
+                    if idx is None or score is None:
+                        continue
+                    out.append((int(idx), float(score)))
+
+        if not out:
+            raise RuntimeError(f"Unexpected rerank response: {str(data)[:800]}")
+
+        out.sort(key=lambda x: x[1], reverse=True)
+        return out
+
+
+# ----------------------------
+# Embedding to memmap (utterances)
+# ----------------------------
+def embed_utterances_to_memmap(
+    client: DashScopeClient,
+    utts: List[Utterance],
+    out_path: str,
+    model: str = "text-embedding-v4",
+    dimension: int = 768,
+    batch_size: int = 10,
+    max_chars_per_text: int = 1200,
+    dtype: str = "float16",
+) -> np.memmap:
+    """
+    Writes (N, dimension) to out_path as memmap. If file exists and size matches, reuse.
+    """
+    batch_size = min(int(batch_size), 10)  # 强制 <= 10，避免服务端拒绝
+    n = len(utts)
+    dt = np.float16 if dtype == "float16" else np.float32
+
+    expected_bytes = n * dimension * np.dtype(dt).itemsize
+    if os.path.exists(out_path) and os.path.getsize(out_path) == expected_bytes:
+        return np.memmap(out_path, mode="r+", dtype=dt, shape=(n, dimension))
+
+    vecs = np.memmap(out_path, mode="w+", dtype=dt, shape=(n, dimension))
+
+    for start in range(0, n, batch_size):
+        end = min(n, start + batch_size)
+        texts = [
+            safe_text(utts[i].text[:max_chars_per_text]) for i in range(start, end)
+        ]
+        emb = client.embed(
+            texts=texts, model=model, dimension=dimension
+        )  # float32 normalized
+        vecs[start:end, :] = emb.astype(dt, copy=False)
+        vecs.flush()
+        if (start // batch_size) % 20 == 0:
+            print(f"[embed-utt] {end}/{n}")
+
+    return vecs
+
+
+# ----------------------------
+# Segmentation: time hard boundary + semantic soft boundary
+# ----------------------------
+def cosine_sim_normed(a: np.ndarray, b: np.ndarray) -> float:
+    # a, b L2-normalized
+    return float(np.dot(a, b))
+
+
+def build_segments(
+    utts: List[Utterance],
+    utt_vecs_mm: np.memmap,
+    hard_gap_seconds: int = 8 * 60,
+    sim_threshold: float = 0.45,
+    min_utts_per_segment: int = 8,
+    min_seconds_before_split: int = 60,
+    max_preview_chars: int = 220,
+) -> List[Segment]:
+    n = len(utts)
+    assert n == utt_vecs_mm.shape[0]
+
+    segs: List[Segment] = []
+
+    cur_idx: List[int] = []
+    cur_msg_count = 0
+    cur_participants: set[int] = set()
+    cur_start = utts[0].start_ts
+    cur_end = utts[0].end_ts
+
+    centroid = utt_vecs_mm[0].astype(np.float32)
+    centroid = centroid / max(np.linalg.norm(centroid), 1e-12)
+
+    def flush():
+        nonlocal cur_idx, cur_msg_count, cur_participants, cur_start, cur_end
+        if not cur_idx:
+            return
+        preview = " ".join(utts[i].text.replace("\n", " ") for i in cur_idx[:3])
+        preview = preview[:max_preview_chars] + (
+            "…" if len(preview) > max_preview_chars else ""
+        )
+        segs.append(
+            Segment(
+                start_ts=cur_start,
+                end_ts=cur_end,
+                utter_idx=list(cur_idx),
+                msg_count=int(cur_msg_count),
+                participants=sorted(cur_participants),
+                text_preview=preview,
+                topic_id=-1,
+            )
+        )
+
+    for i in range(n):
+        u = utts[i]
+        v = utt_vecs_mm[i].astype(np.float32)
+
+        if not cur_idx:
+            cur_idx = [i]
+            cur_msg_count = u.msg_count
+            cur_participants = {u.sender_qq}
+            cur_start = u.start_ts
+            cur_end = u.end_ts
+            centroid = v / max(np.linalg.norm(v), 1e-12)
+            continue
+
+        gap = (u.start_ts - cur_end).total_seconds()
+        seg_len = len(cur_idx)
+        seg_age = (cur_end - cur_start).total_seconds()
+
+        hard_split = gap >= hard_gap_seconds
+
+        sim = cosine_sim_normed(v, centroid)
+        soft_split = (
+            (seg_len >= min_utts_per_segment)
+            and (seg_age >= min_seconds_before_split)
+            and (sim < sim_threshold)
+            and (gap >= 5)
+        )
+
+        if hard_split or soft_split:
+            flush()
+            cur_idx = [i]
+            cur_msg_count = u.msg_count
+            cur_participants = {u.sender_qq}
+            cur_start = u.start_ts
+            cur_end = u.end_ts
+            centroid = v / max(np.linalg.norm(v), 1e-12)
+        else:
+            cur_idx.append(i)
+            cur_msg_count += u.msg_count
+            cur_participants.add(u.sender_qq)
+            cur_end = u.end_ts
+
+            k = len(cur_idx)
+            centroid = (centroid * (k - 1) + v) / k
+            centroid = centroid / max(np.linalg.norm(centroid), 1e-12)
+
+    flush()
+    return segs
+
+
+# ----------------------------
+# Segment compression + segment embeddings (关键改动)
+# ----------------------------
+def info_score(t: str) -> float:
+    """
+    简单信息量评分：长 + 字符不重复 -> 更高
+    （不引入复杂 NLP，稳定、便宜）
+    """
+    # 评分时先去掉结构标记，避免“【发言】6”这种被误判为非短文本
+    t = strip_role_markers((t or "").replace("\n", " ").strip())
+    if not t:
+        return 0.0
+    if is_low_info_text(t):
+        return 0.0
+    uniq = len(set(t))
+    return float(len(t) * (uniq / max(1, len(t))))
+
+
+def build_segment_text(
+    utts: List[Utterance],
+    idxs: List[int],
+    max_chars: int = 1200,
+    keep_topk: int = 10,
+    keep_first_last: bool = True,
+) -> str:
+    """
+    构造 segment 的“压缩文本”，用于 segment-level embedding。
+    目标：保留主题信息，尽量剔除“确实/哈哈/？”等低信息以及刷屏复读，提升聚类可分性。
+    """
+    if not idxs:
+        return "（空）"
+
+    items: List[Tuple[int, str, float]] = []
+    for ui in idxs:
+        # 用“去标记”的文本做压缩与embedding输入（更贴近真实语义）
+        t_raw = (utts[ui].text or "").replace("\n", " ").strip()
+        t = strip_role_markers(t_raw)
+        if not t:
+            continue
+        sc = info_score(t)
+        if sc <= 0:
+            continue
+        items.append((ui, t, sc))
+
+    if not items:
+        # 兜底：至少输出一点内容
+        t0 = strip_role_markers((utts[idxs[0]].text or "").replace("\n", " ").strip())
+        return safe_text(t0)[:max_chars]
+
+    # 去重：同一段里完全相同的句子只保留一次
+    seen = set()
+    dedup: List[Tuple[int, str, float]] = []
+    for ui, t, sc in items:
+        key = t
+        if key in seen:
+            continue
+        seen.add(key)
+        dedup.append((ui, t, sc))
+
+    # 选取高信息句子，但保持时间顺序
+    dedup_sorted_by_score = sorted(dedup, key=lambda x: x[2], reverse=True)
+    chosen = dedup_sorted_by_score[: max(2, int(keep_topk))]
+
+    if keep_first_last:
+        # 首尾兜底：避免只抽到中间碎片而丢掉上下文
+        first_ui = idxs[0]
+        last_ui = idxs[-1]
+        first_t = strip_role_markers(
+            (utts[first_ui].text or "").replace("\n", " ").strip()
+        )
+        last_t = strip_role_markers(
+            (utts[last_ui].text or "").replace("\n", " ").strip()
+        )
+        if first_t and not is_low_info_text(first_t):
+            chosen.append((first_ui, first_t, info_score(first_t)))
+        if last_t and last_ui != first_ui and not is_low_info_text(last_t):
+            chosen.append((last_ui, last_t, info_score(last_t)))
+
+    # 去重一次 + 按 utter 顺序排序
+    uniq_map: Dict[int, Tuple[int, str, float]] = {}
+    for ui, t, sc in chosen:
+        if ui not in uniq_map:
+            uniq_map[ui] = (ui, t, sc)
+    chosen2 = sorted(uniq_map.values(), key=lambda x: x[0])
+
+    out = "\n".join(t for _, t, _ in chosen2).strip()
+    out = safe_text(out)
+    return out[:max_chars]
+
+
+def augment_seg_vecs_with_time(
+    seg_vecs: np.ndarray,
+    segs: List[Segment],
+    time_weight: float = 0.10,
+) -> np.ndarray:
+    """
+    将时间作为“弱特征”拼接到 embedding 尾部，避免跨月语义相近但实际不同事件被强行聚到一起。
+    相比硬切 time window，更不容易把同一主题在边界处拆碎。
+    """
+    if time_weight <= 0 or len(segs) == 0:
+        return seg_vecs
+    t0 = min(s.start_ts for s in segs)
+    t1 = max(s.start_ts for s in segs)
+    span = max((t1 - t0).total_seconds(), 1.0)
+    ts = np.array(
+        [(s.start_ts - t0).total_seconds() / span for s in segs], dtype=np.float32
+    )  # [0,1]
+    X = np.concatenate(
+        [seg_vecs.astype(np.float32, copy=False), (ts[:, None] * float(time_weight))],
+        axis=1,
+    )
+    return l2_normalize(X)
+
+
+def topic_coherence_report(
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    top_k: int = 12,
+) -> None:
+    """
+    诊断：输出“内聚度最低”的 topic，方便调参/发现混杂簇。
+    内聚度用“成员到 centroid 的平均 cosine”近似（越低越混）。
+    """
+    topic_ids = sorted([t for t in set(labels.tolist()) if t != -1])
+    if not topic_ids:
+        return
+
+    rows = []
+    for tid in topic_ids:
+        idx = np.where(labels == tid)[0]
+        if len(idx) < 2:
+            continue
+        c = seg_vecs[idx].mean(axis=0)
+        c = c / max(np.linalg.norm(c), 1e-12)
+        sims = seg_vecs[idx] @ c
+        rows.append((tid, float(sims.mean()), int(len(idx))))
+
+    if not rows:
+        return
+
+    rows.sort(key=lambda x: x[1])
+    print("\n[coherence] lowest-topics (mean_cos_to_centroid):")
+    for tid, mean_sim, nseg in rows[:top_k]:
+        # 取一个预览，方便定位
+        ex = ""
+        idx = np.where(labels == tid)[0]
+        if len(idx) > 0:
+            ex = segs[int(idx[0])].text_preview
+        print(
+            f"  topic={tid:>3}  nseg={nseg:>3}  mean_sim={mean_sim:.3f}  ex={ex[:60]}"
+        )
+
+
+def topic_low_info_report(
+    seg_texts: List[str],
+    labels: np.ndarray,
+    top_k: int = 12,
+    min_chars: int = 10,
+) -> None:
+    """
+    诊断：输出“低信息段占比最高”的 topic，专门抓 6/草/确实/… 这类垃圾topic。
+    """
+    topic_ids = sorted([t for t in set(labels.tolist()) if t != -1])
+    if not topic_ids:
+        return
+    rows = []
+    for tid in topic_ids:
+        idx = np.where(labels == tid)[0]
+        if len(idx) == 0:
+            continue
+        low = 0
+        for i in idx:
+            if segment_is_low_info(seg_texts[i], min_chars=min_chars):
+                low += 1
+        frac = low / float(len(idx))
+        rows.append((tid, frac, low, int(len(idx))))
+    rows.sort(key=lambda x: (-x[1], -x[3]))
+    print("\n[low-info] highest-topics (low_frac/low_cnt/total):")
+    for tid, frac, low, total in rows[:top_k]:
+        print(f"  topic={tid:>3}  low_frac={frac:.2f}  low={low:>3}/{total:<3}")
+
+
+def embed_segments(
+    client: DashScopeClient,
+    segs: List[Segment],
+    utts: List[Utterance],
+    out_cache_path: str,
+    model: str = "text-embedding-v4",
+    dimension: int = 768,
+    batch_size: int = 10,
+    max_chars: int = 1200,
+    force_recompute: bool = False,
+) -> np.ndarray:
+    """
+    计算每个 segment 的 embedding，并缓存到 .npy，避免重复花钱/花时间。
+    """
+    batch_size = min(int(batch_size), 10)
+
+    if (not force_recompute) and os.path.exists(out_cache_path):
+        try:
+            arr = np.load(out_cache_path)
+            if arr.shape == (len(segs), dimension):
+                return arr.astype(np.float32, copy=False)
+        except Exception:
+            pass
+
+    seg_texts = [
+        build_segment_text(utts, s.utter_idx, max_chars=max_chars) for s in segs
+    ]
+
+    vecs: List[np.ndarray] = []
+    for start in range(0, len(seg_texts), batch_size):
+        end = min(len(seg_texts), start + batch_size)
+        chunk = seg_texts[start:end]
+        emb = client.embed(chunk, model=model, dimension=dimension)
+        vecs.append(emb)
+        if (start // batch_size) % 20 == 0:
+            print(f"[embed-seg] {end}/{len(seg_texts)}")
+
+    out = np.vstack(vecs).astype(np.float32)
+    out = l2_normalize(out)
+    np.save(out_cache_path, out)
+    return out
+
+
+# ----------------------------
+# Clustering: UMAP -> HDBSCAN (fallback DBSCAN)
+# ----------------------------
+def cluster_segments(
+    seg_vecs: np.ndarray,
+    min_cluster_size: int = 15,
+    dbscan_eps: float = 0.18,
+    dbscan_min_samples: int = 8,
+    umap_neighbors: int = 10,
+    umap_components: int = 15,
+    umap_min_dist: float = 0.0,
+    min_samples: int = 2,
+    cluster_selection_method: str = "leaf",
+    use_umap: bool = True,
+) -> np.ndarray:
+    """
+    保持兼容旧参数（dbscan_eps/dbscan_min_samples），但优先 UMAP+HDBSCAN。
+    """
+    try:
+        import umap  # type: ignore
+        import hdbscan  # type: ignore
+
+        X = seg_vecs
+        if bool(use_umap):
+            # 小样本时，components 不能过大
+            n = int(X.shape[0])
+            comps = min(int(umap_components), max(2, n - 1))
+            neigh = min(int(umap_neighbors), max(2, n - 1))
+            reducer = umap.UMAP(
+                n_neighbors=neigh,
+                n_components=comps,
+                min_dist=float(umap_min_dist),
+                metric="cosine",
+                random_state=42,
+            )
+            X = reducer.fit_transform(X)
+
+        # 直接在（可能降维后的）空间聚类
+        clusterer = hdbscan.HDBSCAN(
+            min_cluster_size=int(min_cluster_size),
+            min_samples=int(min_samples),
+            metric="euclidean",
+            cluster_selection_method=cluster_selection_method,
+        )
+        labels = clusterer.fit_predict(X)
+        return labels.astype(int)
+
+    except Exception:
+        from sklearn.cluster import DBSCAN
+
+        clustering = DBSCAN(
+            eps=float(dbscan_eps),
+            min_samples=int(dbscan_min_samples),
+            metric="cosine",
+            n_jobs=-1,
+        )
+        labels = clustering.fit_predict(seg_vecs)
+        return labels.astype(int)
+
+
+# ----------------------------
+# Time-windowed clustering (事件级聚类)
+# ----------------------------
+def cluster_segments_with_time_window(
+    seg_vecs: np.ndarray,
+    segs: List[Segment],
+    window_days: int = 7,
+    **cluster_kwargs,
+) -> np.ndarray:
+    """
+    按时间窗口分段聚类，避免跨月的"语义主题场"。
+
+    Args:
+        seg_vecs: segment embeddings
+        segs: segment list
+        window_days: 时间窗口大小（天）
+        **cluster_kwargs: 传递给 cluster_segments 的参数
+
+    Returns:
+        labels: 全局唯一的 topic_id 数组
+    """
+    if len(segs) == 0:
+        return np.array([], dtype=int)
+
+    # 按时间排序
+    sorted_idx = sorted(range(len(segs)), key=lambda i: segs[i].start_ts)
+
+    # 计算时间窗口
+    time_windows = []
+    current_window = []
+    window_start = segs[sorted_idx[0]].start_ts
+
+    for idx in sorted_idx:
+        seg_time = segs[idx].start_ts
+        if (seg_time - window_start).days >= window_days:
+            if current_window:
+                time_windows.append(current_window)
+            current_window = [idx]
+            window_start = seg_time
+        else:
+            current_window.append(idx)
+
+    if current_window:
+        time_windows.append(current_window)
+
+    print(
+        f"[time-window] split into {len(time_windows)} windows (window_days={window_days})"
+    )
+
+    # 对每个窗口分别聚类
+    labels = np.full(len(segs), -1, dtype=int)
+    next_topic_id = 0
+
+    for w_idx, window_indices in enumerate(time_windows):
+        if len(window_indices) < 2:
+            continue
+
+        window_vecs = seg_vecs[window_indices]
+        window_labels = cluster_segments(window_vecs, **cluster_kwargs)
+
+        # 重新编号：将局部 topic_id 映射到全局唯一 id
+        unique_topics = sorted(set(window_labels.tolist()))
+        topic_map = {}
+        for local_tid in unique_topics:
+            if local_tid == -1:
+                topic_map[-1] = -1
+            else:
+                topic_map[local_tid] = next_topic_id
+                next_topic_id += 1
+
+        # 应用映射
+        for i, local_label in enumerate(window_labels):
+            labels[window_indices[i]] = topic_map[local_label]
+
+        start_ts = min(segs[idx].start_ts for idx in window_indices)
+        end_ts = max(segs[idx].end_ts for idx in window_indices)
+        print(
+            f"  Window {w_idx + 1}: {len(window_indices)} segs, "
+            f"{len([t for t in unique_topics if t != -1])} topics, "
+            f"{start_ts.date()} -> {end_ts.date()}"
+        )
+
+    return labels
+
+
+# ----------------------------
+# Optional: exclude very short segments from clustering, then assign them
+# ----------------------------
+def assign_short_segments(
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    min_utts_for_cluster: int = 3,
+    assign_threshold: float = 0.55,
+) -> np.ndarray:
+    """
+    短段（utterance_count < min_utts_for_cluster）不参与聚类；
+    聚完后用“最近 topic centroid”的 cosine 来贴标签，低于阈值则保持 -1。
+    """
+    labels = labels.copy()
+    long_mask = np.array(
+        [len(s.utter_idx) >= min_utts_for_cluster for s in segs], dtype=bool
+    )
+
+    # 如果没有短段或没有有效 topic，直接返回
+    uniq = sorted([t for t in set(labels[long_mask].tolist()) if t != -1])
+    if (not np.any(~long_mask)) or (not uniq):
+        return labels
+
+    # 计算 topic centroid（在 seg_vecs 空间）
+    topic_centroids = []
+    topic_ids = []
+    for tid in uniq:
+        idx = np.where((labels == tid) & long_mask)[0]
+        if len(idx) == 0:
+            continue
+        c = seg_vecs[idx].mean(axis=0)
+        c = c / max(np.linalg.norm(c), 1e-12)
+        topic_centroids.append(c)
+        topic_ids.append(tid)
+
+    if not topic_centroids:
+        return labels
+
+    C = np.vstack(topic_centroids).astype(np.float32)  # (T,D)
+
+    short_idx = np.where(~long_mask)[0]
+    for i in short_idx:
+        v = seg_vecs[i]
+        sims = C @ v
+        j = int(np.argmax(sims))
+        if float(sims[j]) >= assign_threshold:
+            labels[i] = int(topic_ids[j])
+        else:
+            labels[i] = -1
+
+    return labels
+
+
+def refine_mixed_topics(
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    time_weight: float = 0.10,
+    min_topic_segs: int = 20,
+    min_cluster_size: int = 6,
+    min_samples: int = 2,
+    use_umap: bool = False,
+    coherence_threshold: float = 0.70,
+    gap_hours_threshold: float = 72.0,
+) -> np.ndarray:
+    """
+    对“可能混杂”的topic做二次聚类拆分（不会合并，只会拆）。
+    触发条件：topic段数够多 且 平均cos到centroid低于阈值。
+    注意：这一步不需要重新embedding，不额外花API钱。
+    """
+    out = labels.copy()
+    topic_ids = sorted([t for t in set(out.tolist()) if t != -1])
+    if not topic_ids:
+        return out
+
+    # 新topic id从当前最大+1开始
+    next_tid = int(max(topic_ids)) + 1
+
+    for tid in topic_ids:
+        idx = np.where(out == tid)[0]
+        if len(idx) < int(min_topic_segs):
+            continue
+
+        # 时间跨度/断档检测（对“主题宽但分散”的topic更敏感）
+        idx_sorted = sorted(idx.tolist(), key=lambda i: segs[i].start_ts)
+        max_gap_h = 0.0
+        for a, b in zip(idx_sorted, idx_sorted[1:]):
+            gap_h = (segs[b].start_ts - segs[a].end_ts).total_seconds() / 3600.0
+            if gap_h > max_gap_h:
+                max_gap_h = gap_h
+
+        c = seg_vecs[idx].mean(axis=0)
+        c = c / max(np.linalg.norm(c), 1e-12)
+        sims = seg_vecs[idx] @ c
+        mean_sim = float(sims.mean())
+        # 触发条件：低内聚 或 存在较大时间断档
+        if (mean_sim >= float(coherence_threshold)) and (
+            max_gap_h < float(gap_hours_threshold)
+        ):
+            continue
+
+        sub_segs = [segs[i] for i in idx.tolist()]
+        X = seg_vecs[idx]
+        X = augment_seg_vecs_with_time(X, sub_segs, time_weight=float(time_weight))
+
+        # 在topic内部用更小的min_cluster_size尝试拆分
+        sub_labels = cluster_segments(
+            X,
+            min_cluster_size=int(min_cluster_size),
+            min_samples=int(min_samples),
+            use_umap=bool(use_umap),
+        )
+
+        uniq = sorted([t for t in set(sub_labels.tolist()) if t != -1])
+        if len(uniq) <= 1:
+            continue
+
+        # 映射局部label到全局topic id
+        counts = {lt: int(np.sum(sub_labels == lt)) for lt in uniq}
+        keep_lt = max(uniq, key=lambda lt: counts.get(lt, 0))
+
+        local_to_global = {keep_lt: tid}  # 最大簇保留原tid
+        for lt in uniq:
+            if lt == keep_lt:
+                continue
+            local_to_global[lt] = next_tid
+            next_tid += 1
+
+        # 应用拆分
+        for pos, lt in enumerate(sub_labels.tolist()):
+            if lt == -1:
+                continue
+            out[idx[pos]] = local_to_global[int(lt)]
+
+        print(
+            f"[refine] topic {tid} mean_sim={mean_sim:.3f} max_gap_h={max_gap_h:.1f} -> split into {len(uniq)} subtopics"
+        )
+
+    return out
+
+
+# ----------------------------
+# Topic merging with rerank (optional)
+# ----------------------------
+class UnionFind:
+    def __init__(self, n: int):
+        self.p = list(range(n))
+        self.r = [0] * n
+
+    def find(self, x: int) -> int:
+        while self.p[x] != x:
+            self.p[x] = self.p[self.p[x]]
+            x = self.p[x]
+        return x
+
+    def union(self, a: int, b: int):
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return
+        if self.r[ra] < self.r[rb]:
+            self.p[ra] = rb
+        elif self.r[ra] > self.r[rb]:
+            self.p[rb] = ra
+        else:
+            self.p[rb] = ra
+            self.r[ra] += 1
+
+
+def build_topic_signatures(
+    segs: List[Segment],
+    labels: np.ndarray,
+    max_segs_per_topic: int = 8,
+    max_chars: int = 1600,
+) -> Dict[int, str]:
+    topic_to_segs: Dict[int, List[int]] = {}
+    for i, tid in enumerate(labels.tolist()):
+        if tid == -1:
+            continue
+        topic_to_segs.setdefault(tid, []).append(i)
+
+    sigs: Dict[int, str] = {}
+    for tid, idxs in topic_to_segs.items():
+        parts = []
+        for si in idxs[:max_segs_per_topic]:
+            parts.append(segs[si].text_preview)
+        txt = "\n".join(parts).strip()
+        sigs[tid] = safe_text(txt[:max_chars])
+    return sigs
+
+
+def merge_topics_with_rerank(
+    client: DashScopeClient,
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    rerank_model: str = "qwen3-rerank",
+    candidate_cos: float = 0.78,
+    topk_candidates: int = 30,
+    merge_score_threshold: float = 0.90,
+) -> Tuple[np.ndarray, Dict[int, int]]:
+    topics = sorted([t for t in set(labels.tolist()) if t != -1])
+    if not topics:
+        return labels.copy(), {}
+
+    topic_index = {t: i for i, t in enumerate(topics)}
+    k = len(topics)
+
+    # centroid
+    topic_centroids = np.zeros((k, seg_vecs.shape[1]), dtype=np.float32)
+    topic_counts = np.zeros((k,), dtype=np.int32)
+    for i, tid in enumerate(labels.tolist()):
+        if tid == -1:
+            continue
+        j = topic_index[tid]
+        topic_centroids[j] += seg_vecs[i]
+        topic_counts[j] += 1
+    for j in range(k):
+        if topic_counts[j] > 0:
+            topic_centroids[j] /= float(topic_counts[j])
+            topic_centroids[j] /= max(np.linalg.norm(topic_centroids[j]), 1e-12)
+
+    sigs = build_topic_signatures(segs, labels)
+
+    uf = UnionFind(k)
+
+    for j in range(k):
+        tid = topics[j]
+        qvec = topic_centroids[j]
+        sims = topic_centroids @ qvec
+        cand = [
+            (i, float(sims[i])) for i in range(k) if i != j and sims[i] >= candidate_cos
+        ]
+        cand.sort(key=lambda x: x[1], reverse=True)
+        cand = cand[:topk_candidates]
+        if not cand:
+            continue
+
+        query = sigs.get(tid, "")
+        docs = [sigs.get(topics[i], "") for i, _ in cand]
+        docs_idx_map = [i for i, _ in cand]
+        if not query or all(not d for d in docs):
+            continue
+
+        rr = client.rerank(
+            query=query,
+            documents=docs,
+            model=rerank_model,
+            top_n=len(docs),
+            return_documents=False,
+            instruct="判断两个群聊话题是否应合并为同一主题（语境：群聊年度话题总结）",
+        )
+        for di, score in rr:
+            if score >= merge_score_threshold:
+                other_j = docs_idx_map[di]
+                uf.union(j, other_j)
+
+    root_to_new: Dict[int, int] = {}
+    old_to_new: Dict[int, int] = {}
+    next_id = 0
+    for tid in topics:
+        j = topic_index[tid]
+        r = uf.find(j)
+        if r not in root_to_new:
+            root_to_new[r] = next_id
+            next_id += 1
+        old_to_new[tid] = root_to_new[r]
+
+    new_labels = labels.copy()
+    for i, tid in enumerate(labels.tolist()):
+        if tid == -1:
+            continue
+        new_labels[i] = old_to_new[tid]
+
+    return new_labels, old_to_new
+
+
+# ----------------------------
+# Topic labeling with DeepSeek-V3.2
+# ----------------------------
+def generate_topic_labels(
+    segs: List[Segment],
+    labels: np.ndarray,
+    utts: List[Utterance],
+    api_key: str,
+    max_topics: int = 50,
+    max_samples_per_topic: int = 5,
+) -> Dict[int, Dict[str, str]]:
+    """
+    使用 DeepSeek-V3.2 为每个 topic 生成标题和摘要。
+
+    Returns:
+        Dict[topic_id, {"title": str, "summary": str}]
+    """
+    print("\n[topic-labeling] generating labels with DeepSeek-V3.2...")
+
+    # 按 topic 分组
+    topic_to_segs: Dict[int, List[int]] = {}
+    for i, tid in enumerate(labels.tolist()):
+        if tid == -1:
+            continue
+        topic_to_segs.setdefault(tid, []).append(i)
+
+    # 重要：按“topic规模”选前N，而不是按 topic_id 排序
+    # 否则容易出现大topic(如50/51)因为id靠后而没被标注
+    def topic_size(tid: int) -> Tuple[int, int]:
+        idxs = topic_to_segs.get(tid, [])
+        msg_sum = sum(int(segs[i].msg_count) for i in idxs)
+        return (msg_sum, len(idxs))
+
+    topics_all = list(topic_to_segs.keys())
+    topics_all.sort(key=lambda tid: topic_size(tid), reverse=True)
+    topics = topics_all[:max_topics]
+
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+    )
+
+    topic_labels = {}
+
+    for t_idx, tid in enumerate(topics):
+        seg_indices = topic_to_segs[tid][:max_samples_per_topic]
+
+        # 构造示例文本
+        examples = []
+        for si in seg_indices:
+            seg = segs[si]
+            # 取前3个utterance的完整文本
+            sample_utts = [utts[ui].text for ui in seg.utter_idx[:3]]
+            examples.append("\n".join(sample_utts))
+
+        combined_text = "\n\n---\n\n".join(examples)
+
+        prompt = f"""你是一个群聊话题分析专家。以下是同一个话题下的几段群聊对话样本（已脱敏）：
+
+{combined_text[:2000]}
+
+请分析这些对话，生成：
+1. 一个简短的话题标题（不超过15字，如"讨论小米SU7发布会"）
+2. 一句话摘要（不超过50字，概括这个话题的核心内容）
+
+输出格式（严格JSON）：
+{{
+  "title": "话题标题",
+  "summary": "一句话摘要"
+}}
+"""
+
+        try:
+            messages = [{"role": "user", "content": prompt}]
+            completion = client.chat.completions.create(
+                model="deepseek-v3.2",
+                messages=messages,
+                extra_body={"enable_thinking": False},  # 不需要思考过程，加快速度
+                temperature=0.3,
+            )
+
+            response_text = completion.choices[0].message.content.strip()
+
+            # 尝试解析 JSON
+            # 先清理可能的 markdown 代码块
+            if "```json" in response_text:
+                response_text = (
+                    response_text.split("```json")[1].split("```")[0].strip()
+                )
+            elif "```" in response_text:
+                response_text = response_text.split("```")[1].split("```")[0].strip()
+
+            result = json.loads(response_text)
+            topic_labels[tid] = {
+                "title": result.get("title", f"Topic {tid}"),
+                "summary": result.get("summary", ""),
+            }
+            print(f"  Topic {tid}: {topic_labels[tid]['title']}")
+
+        except Exception as e:
+            print(f"  Topic {tid}: [ERROR] {e}")
+            topic_labels[tid] = {
+                "title": f"Topic {tid}",
+                "summary": "",
+            }
+
+        # 避免API限流
+        time.sleep(0.5)
+
+    return topic_labels
+
+
+# ----------------------------
+# Export
+# ----------------------------
+def export_results(
+    out_dir: str,
+    group_id: int,
+    utts: List[Utterance],
+    segs: List[Segment],
+    labels: np.ndarray,
+    merged_map: Optional[Dict[int, int]] = None,
+    topic_labels: Optional[Dict[int, Dict[str, str]]] = None,
+):
+    os.makedirs(out_dir, exist_ok=True)
+
+    for i, s in enumerate(segs):
+        s.topic_id = int(labels[i])
+
+    seg_out = []
+    for s in segs:
+        seg_out.append(
+            {
+                "group_id": group_id,
+                "topic_id": s.topic_id,
+                "start_ts": s.start_ts.isoformat(sep=" "),
+                "end_ts": s.end_ts.isoformat(sep=" "),
+                "utterance_count": len(s.utter_idx),
+                "message_count": s.msg_count,
+                "participants_count": len(s.participants),
+                "participants": s.participants,
+                "text_preview": s.text_preview,
+                "utter_seq_min": int(min(utts[i].seqs[0] for i in s.utter_idx)),
+                "utter_seq_max": int(max(utts[i].seqs[-1] for i in s.utter_idx)),
+            }
+        )
+
+    with open(
+        os.path.join(out_dir, "segments_with_topics.json"), "w", encoding="utf-8"
+    ) as f:
+        json.dump(seg_out, f, ensure_ascii=False, indent=2)
+
+    topic_stats: Dict[int, Dict[str, Any]] = {}
+    for s in segs:
+        tid = s.topic_id
+        if tid not in topic_stats:
+            topic_stats[tid] = {
+                "topic_id": tid,
+                "segments": 0,
+                "messages": 0,
+                "participants": set(),
+                "start_ts": s.start_ts,
+                "end_ts": s.end_ts,
+            }
+        st = topic_stats[tid]
+        st["segments"] += 1
+        st["messages"] += s.msg_count
+        st["participants"].update(s.participants)
+        st["start_ts"] = min(st["start_ts"], s.start_ts)
+        st["end_ts"] = max(st["end_ts"], s.end_ts)
+
+    stats_out = []
+    for tid, st in topic_stats.items():
+        entry = {
+            "topic_id": tid,
+            "segments": st["segments"],
+            "messages": st["messages"],
+            "participants_count": len(st["participants"]),
+            "start_ts": st["start_ts"].isoformat(sep=" "),
+            "end_ts": st["end_ts"].isoformat(sep=" "),
+        }
+
+        # 添加 topic 标签
+        if topic_labels and tid in topic_labels:
+            entry["title"] = topic_labels[tid]["title"]
+            entry["summary"] = topic_labels[tid]["summary"]
+
+        stats_out.append(entry)
+
+    stats_out.sort(key=lambda x: (x["topic_id"] == -1, -x["messages"]))
+    with open(os.path.join(out_dir, "topic_stats.json"), "w", encoding="utf-8") as f:
+        json.dump(stats_out, f, ensure_ascii=False, indent=2)
+
+    if merged_map is not None:
+        with open(
+            os.path.join(out_dir, "merged_topic_map.json"), "w", encoding="utf-8"
+        ) as f:
+            json.dump(merged_map, f, ensure_ascii=False, indent=2)
+
+
+# ----------------------------
+# Main
+# ----------------------------
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", required=True, help="path to chat json")
+    ap.add_argument("--out", default="out_topics", help="output directory")
+
+    # DashScope
+    ap.add_argument(
+        "--api-key",
+        default=os.environ.get("DASHSCOPE_API_KEY", ""),
+        help="DashScope API key (or env DASHSCOPE_API_KEY)",
+    )
+    ap.add_argument("--embed-model", default="text-embedding-v4")
+    ap.add_argument("--dimension", type=int, default=768)
+    ap.add_argument("--embed-batch", type=int, default=10)
+    ap.add_argument("--embed-dtype", choices=["float16", "float32"], default="float16")
+    ap.add_argument("--embed-max-chars", type=int, default=1200)
+
+    # utterance merge
+    ap.add_argument("--merge-seconds", type=int, default=45)
+
+    # segmentation
+    ap.add_argument("--hard-gap-seconds", type=int, default=8 * 60)
+    ap.add_argument("--sim-threshold", type=float, default=0.45)
+    ap.add_argument("--min-utts-per-seg", type=int, default=8)
+
+    # segment embedding cache
+    ap.add_argument("--seg-embed-max-chars", type=int, default=1200)
+    ap.add_argument(
+        "--recompute-seg-emb",
+        action="store_true",
+        help="force recompute segment embeddings even if cache exists",
+    )
+    ap.add_argument(
+        "--seg-low-info-min-chars",
+        type=int,
+        default=10,
+        help="segment低信息判定的最小字符数阈值",
+    )
+
+    # clustering
+    ap.add_argument("--min-cluster-size", type=int, default=8, help="允许更小的话题簇")
+    ap.add_argument("--dbscan-eps", type=float, default=0.18)
+    ap.add_argument("--dbscan-min-samples", type=int, default=8)
+    ap.add_argument("--umap-neighbors", type=int, default=10)
+    ap.add_argument("--umap-components", type=int, default=15)
+    ap.add_argument("--umap-min-dist", type=float, default=0.0)
+    ap.add_argument("--hdbscan-min-samples", type=int, default=2)
+    ap.add_argument("--cluster-selection", choices=["eom", "leaf"], default="leaf")
+    ap.add_argument(
+        "--no-umap",
+        action="store_true",
+        help="禁用UMAP降维，直接用HDBSCAN聚类（更保真但可能更慢）",
+    )
+
+    # clustering mode：用时间作“硬约束”或“弱特征”
+    ap.add_argument(
+        "--cluster-mode",
+        choices=["time_augmented", "time_window", "global"],
+        default="time_augmented",
+        help="time_augmented: 时间弱特征(推荐)；time_window: 时间窗口硬切；global: 纯语义",
+    )
+    ap.add_argument(
+        "--no-time-window",
+        action="store_true",
+        help="(兼容旧参数) 等价于 --cluster-mode global",
+    )
+    ap.add_argument(
+        "--window-days", type=int, default=7, help="time_window 模式下的窗口大小（天）"
+    )
+    ap.add_argument(
+        "--time-weight",
+        type=float,
+        default=0.10,
+        help="time_augmented 模式下时间弱特征强度（0关闭）",
+    )
+
+    # short segment handling
+    ap.add_argument("--min-seg-utts-for-cluster", type=int, default=3)
+    ap.add_argument(
+        "--assign-short-threshold",
+        type=float,
+        default=0.40,
+        help="更积极分配噪声到最近topic",
+    )
+
+    # refine mixed topics (二次拆分混杂topic)
+    ap.add_argument("--no-refine", action="store_true", help="禁用混杂topic二次拆分")
+    ap.add_argument(
+        "--refine-min-topic-segs",
+        type=int,
+        default=20,
+        help="topic段数>=该值才尝试二次拆分",
+    )
+    ap.add_argument(
+        "--refine-coherence",
+        type=float,
+        default=0.70,
+        help="topic平均cos到centroid低于该值才尝试二次拆分",
+    )
+    ap.add_argument(
+        "--refine-min-cluster-size",
+        type=int,
+        default=6,
+        help="二次拆分时的min_cluster_size",
+    )
+    ap.add_argument(
+        "--refine-min-samples", type=int, default=2, help="二次拆分时的min_samples"
+    )
+    ap.add_argument(
+        "--refine-time-weight",
+        type=float,
+        default=0.10,
+        help="二次拆分时的时间弱特征权重",
+    )
+    ap.add_argument(
+        "--refine-gap-hours",
+        type=float,
+        default=72.0,
+        help="topic最大段间隔(小时)超过该值也会触发二次拆分",
+    )
+
+    # rerank merge - 默认启用以减少话题碎片
+    ap.add_argument(
+        "--no-merge", action="store_true", help="禁用rerank合并（保留所有原始topic）"
+    )
+    ap.add_argument("--rerank-model", default="qwen3-rerank")
+    ap.add_argument(
+        "--candidate-cos", type=float, default=0.78, help="候选topic的余弦相似度阈值"
+    )
+    ap.add_argument("--topk-candidates", type=int, default=30)
+    ap.add_argument("--merge-score", type=float, default=0.90, help="rerank合并阈值")
+
+    # topic labeling - 默认启用
+    ap.add_argument(
+        "--no-labels", action="store_true", help="禁用自动标签生成（节省API调用）"
+    )
+    ap.add_argument(
+        "--max-label-topics", type=int, default=50, help="最多为多少个topic生成标签"
+    )
+
+    args = ap.parse_args()
+
+    if not args.api_key:
+        raise SystemExit(
+            "Missing DashScope API key. Set --api-key or env DASHSCOPE_API_KEY."
+        )
+
+    os.makedirs(args.out, exist_ok=True)
+
+    group_id, messages = load_messages(args.input)
+    print(f"[1] loaded group_id={group_id}, messages={len(messages)}")
+
+    seq_to_text = build_seq_lookup(messages)
+    print(f"[2] seq lookup size={len(seq_to_text)}")
+
+    utts = build_utterances(messages, seq_to_text, merge_seconds=args.merge_seconds)
+    print(f"[3] utterances={len(utts)}")
+
+    client = DashScopeClient(api_key=args.api_key)
+
+    # 1) utterances embedding -> memmap
+    mm_path = os.path.join(
+        args.out, f"utter_vecs_{args.dimension}_{args.embed_dtype}.bin"
+    )
+    utt_vecs_mm = embed_utterances_to_memmap(
+        client=client,
+        utts=utts,
+        out_path=mm_path,
+        model=args.embed_model,
+        dimension=args.dimension,
+        batch_size=min(args.embed_batch, 10),
+        max_chars_per_text=args.embed_max_chars,
+        dtype=args.embed_dtype,
+    )
+    print(f"[4] utterance vectors memmap: {mm_path} shape={utt_vecs_mm.shape}")
+
+    # 2) segmentation
+    segs = build_segments(
+        utts=utts,
+        utt_vecs_mm=utt_vecs_mm,
+        hard_gap_seconds=args.hard_gap_seconds,
+        sim_threshold=args.sim_threshold,
+        min_utts_per_segment=args.min_utts_per_seg,
+    )
+    print(f"[5] segments={len(segs)}")
+
+    # 3) segment embeddings (关键：用压缩段文本再 embed)
+    seg_cache = os.path.join(args.out, f"segment_vecs_{args.dimension}.npy")
+    # 同步生成压缩文本（用于诊断/低信息过滤）；embed_segments 内部也会生成一次，但这里保留便于后续逻辑
+    seg_texts = [
+        build_segment_text(utts, s.utter_idx, max_chars=args.seg_embed_max_chars)
+        for s in segs
+    ]
+    seg_vecs = embed_segments(
+        client=client,
+        segs=segs,
+        utts=utts,
+        out_cache_path=seg_cache,
+        model=args.embed_model,
+        dimension=args.dimension,
+        batch_size=min(args.embed_batch, 10),
+        max_chars=args.seg_embed_max_chars,
+        force_recompute=args.recompute_seg_emb,
+    )
+    print(f"[6] segment vectors: {seg_vecs.shape} cache={seg_cache}")
+
+    # 4) clustering: optionally exclude short segments from clustering
+    long_mask = np.array(
+        [len(s.utter_idx) >= args.min_seg_utts_for_cluster for s in segs], dtype=bool
+    )
+    low_info_mask = np.array(
+        [
+            segment_is_low_info(seg_texts[i], min_chars=args.seg_low_info_min_chars)
+            for i in range(len(segs))
+        ],
+        dtype=bool,
+    )
+    # 低信息段直接视为噪声：不参与聚类，也不在后续被强行分配topic
+    cluster_mask = long_mask & (~low_info_mask)
+
+    seg_vecs_long = seg_vecs[cluster_mask]
+
+    labels = np.full((len(segs),), -1, dtype=int)
+    if len(seg_vecs_long) > 0:
+        cluster_kwargs = {
+            "min_cluster_size": args.min_cluster_size,
+            "dbscan_eps": args.dbscan_eps,
+            "dbscan_min_samples": args.dbscan_min_samples,
+            "umap_neighbors": args.umap_neighbors,
+            "umap_components": args.umap_components,
+            "umap_min_dist": args.umap_min_dist,
+            "min_samples": args.hdbscan_min_samples,
+            "cluster_selection_method": args.cluster_selection,
+            "use_umap": (not args.no_umap),
+        }
+
+        # 兼容旧参数
+        cluster_mode = "global" if args.no_time_window else args.cluster_mode
+
+        long_indices = np.where(cluster_mask)[0]
+        segs_long = [segs[i] for i in long_indices]
+
+        if cluster_mode == "time_window":
+            labels_long = cluster_segments_with_time_window(
+                seg_vecs_long,
+                segs_long,
+                window_days=args.window_days,
+                **cluster_kwargs,
+            )
+        elif cluster_mode == "time_augmented":
+            X_long = augment_seg_vecs_with_time(
+                seg_vecs_long, segs_long, time_weight=args.time_weight
+            )
+            labels_long = cluster_segments(X_long, **cluster_kwargs)
+        else:
+            labels_long = cluster_segments(seg_vecs_long, **cluster_kwargs)
+
+        labels[cluster_mask] = labels_long
+
+    # 5) assign short segments
+    labels = assign_short_segments(
+        seg_vecs=seg_vecs,
+        labels=labels,
+        segs=segs,
+        min_utts_for_cluster=args.min_seg_utts_for_cluster,
+        assign_threshold=args.assign_short_threshold,
+    )
+    # 保持低信息段为噪声
+    labels[low_info_mask] = -1
+
+    uniq = sorted(set(labels.tolist()))
+    print(
+        f"[7] topics (including -1): {len(uniq)}  labels={uniq[:10]}{'...' if len(uniq) > 10 else ''}"
+    )
+    # 诊断：输出内聚度最低的 topic，便于调参/发现混杂簇
+    try:
+        topic_coherence_report(seg_vecs, labels, segs, top_k=12)
+    except Exception:
+        pass
+    # 诊断：输出低信息段占比最高的 topic
+    try:
+        topic_low_info_report(
+            seg_texts=seg_texts,
+            labels=labels,
+            top_k=12,
+            min_chars=args.seg_low_info_min_chars,
+        )
+    except Exception:
+        pass
+
+    merged_map = None
+    if not args.no_merge:
+        labels2, old_to_new = merge_topics_with_rerank(
+            client=client,
+            seg_vecs=seg_vecs,
+            labels=labels,
+            segs=segs,
+            rerank_model=args.rerank_model,
+            candidate_cos=args.candidate_cos,
+            topk_candidates=args.topk_candidates,
+            merge_score_threshold=args.merge_score,
+        )
+        merged_map = old_to_new
+        labels = labels2
+        print(
+            f"[8] topics after merge (excluding -1): {len(set([t for t in labels.tolist() if t != -1]))}"
+        )
+
+    # 8.5) refine mixed topics（在merge之后拆分，避免被merge提前吞掉）
+    if not args.no_refine:
+        labels = refine_mixed_topics(
+            seg_vecs=seg_vecs,
+            labels=labels,
+            segs=segs,
+            time_weight=args.refine_time_weight,
+            min_topic_segs=args.refine_min_topic_segs,
+            min_cluster_size=args.refine_min_cluster_size,
+            min_samples=args.refine_min_samples,
+            use_umap=False,
+            coherence_threshold=args.refine_coherence,
+            gap_hours_threshold=args.refine_gap_hours,
+        )
+        print(
+            f"[8.5] topics after refine (excluding -1): {len(set([t for t in labels.tolist() if t != -1]))}"
+        )
+
+    # 9) topic labeling (默认启用)
+    topic_labels = None
+    if not args.no_labels:
+        topic_labels = generate_topic_labels(
+            segs=segs,
+            labels=labels,
+            utts=utts,
+            api_key=args.api_key,
+            max_topics=args.max_label_topics,
+        )
+        print(f"[9] generated labels for {len(topic_labels)} topics")
+
+    export_results(
+        args.out,
+        group_id,
+        utts,
+        segs,
+        labels,
+        merged_map=merged_map,
+        topic_labels=topic_labels,
+    )
+    print(
+        f"[done] exported:\n  {args.out}/segments_with_topics.json\n  {args.out}/topic_stats.json"
+    )
+    if merged_map is not None:
+        print(f"  {args.out}/merged_topic_map.json")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,15 @@
+[project]
+name = "chat-history-summary"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "hdbscan>=0.8.41",
+    "numpy>=2.3.5",
+    "openai>=2.11.0",
+    "protobuf>=6.33.2",
+    "requests>=2.32.5",
+    "scikit-learn>=1.8.0",
+    "umap-learn>=0.5.9.post2",
+]

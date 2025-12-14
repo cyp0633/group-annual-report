@@ -60,6 +60,16 @@ _re_low_info = re.compile(
     r")$"
 )
 _re_role_tag = re.compile(r"【[^】]{1,10}】")  # 【发言】【引用】【回复对象】等
+# 新增：匹配 purely operational tags (e.g. <图片>, <语音>, <语音 12s>, <表情>, <提示: ...>)
+# 注意：<分享: ...> 和 <文件: ...> 通常包含语义，不视为 noise
+_re_ops_tags = re.compile(
+    r"^(?:"
+    r"<图片>|"
+    r"<表情>|"
+    r"<语音(?: \d+s)?>|"  # 匹配 <语音> 或 <语音 12s>
+    r"<提示: .*?>"        # 匹配 <提示: ...>
+    r")$"
+)
 
 
 def normalize_text(s: str) -> str:
@@ -97,7 +107,7 @@ def strip_role_markers(t: str) -> str:
     if not t:
         return ""
     t = _re_role_tag.sub("", t)
-    # 保留占位符本身（<URL>/<AT>/<EMOJI>），交给 normalize_text 进一步处理
+    # 保留占位符本身（<URL>/<AT>/<EMOJI>/<图片>/<语音...>），交给 normalize_text 进一步处理
     t = _re_ws.sub(" ", t).strip()
     return t
 
@@ -111,6 +121,11 @@ def is_low_info_text(t: str) -> bool:
     t = normalize_text(t).strip()
     if not t:
         return True
+    
+    # 新增：检查是否为纯 operational tag
+    if _re_ops_tags.match(t):
+        return True
+        
     # 低信息短句
     if len(t) <= 6 and _re_low_info.match(t):
         return True
@@ -131,6 +146,11 @@ def segment_is_low_info(seg_text: str, min_chars: int = 10) -> bool:
     t = normalize_text(t)
     if not t:
         return True
+    
+    # 新增：检查是否为纯 operational tag (segment级)
+    if _re_ops_tags.match(t):
+        return True
+
     if len(t) < int(min_chars):
         return True
     # 过滤“几乎全是占位符”的情况

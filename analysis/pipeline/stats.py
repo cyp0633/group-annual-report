@@ -60,7 +60,16 @@ def enrich_topics(
         # intensity
         start_ts = parse_ts(stats["start_ts"])
         end_ts = parse_ts(stats["end_ts"])
-        duration_minutes = max(1, (end_ts - start_ts).total_seconds() / 60)
+        
+        # FIX: Calculate duration as sum of segments, not total span
+        total_seconds = 0
+        for s in segs:
+            s_start = parse_ts(s.get("start_ts", ""))
+            s_end = parse_ts(s.get("end_ts", ""))
+            seg_dur = (s_end - s_start).total_seconds()
+            total_seconds += max(60.0, seg_dur)  # At least 1 min per segment
+            
+        duration_minutes = max(1, total_seconds / 60)
         intensity = len(msgs) / duration_minutes
 
         # hot_reply: count references (reply_seq or quote_seq) - optimized with seq_to_msg
@@ -436,7 +445,16 @@ def compute_topic_metrics_extra(
         # duration_hours
         start_ts = parse_ts(stats["start_ts"])
         end_ts = parse_ts(stats["end_ts"])
-        duration_hours = (end_ts - start_ts).total_seconds() / 3600.0
+        
+        # FIX: Calculate duration as sum of segments
+        total_seconds = 0
+        for s in segs:
+            s_start = parse_ts(s.get("start_ts", ""))
+            s_end = parse_ts(s.get("end_ts", ""))
+            seg_dur = (s_end - s_start).total_seconds()
+            total_seconds += max(60.0, seg_dur)
+            
+        duration_hours = total_seconds / 3600.0
 
         # revival_count: count gaps between segments > revival_gap_hours
         revival_count = 0

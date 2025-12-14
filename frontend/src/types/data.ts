@@ -71,9 +71,24 @@ export interface SearchResult {
 }
 
 export interface GlobalStats {
-  daily_counts: Record<string, number>;
-  monthly_counts: Record<string, number>;
-  hourly_heatmap: Record<string, number>; // "0": 123, "1": 456...
+  date_series: Array<{
+    date: string;
+    message_count: number;
+    active_users: number;
+    active_topics: number;
+  }>;
+  month_series: Array<{
+    month: string;
+    message_count: number;
+    active_users: number;
+    active_topics: number;
+  }>;
+  hour_heatmap: number[][]; // 7x24 matrix (weekday x hour)
+  total_by_hour: number[]; // 24 elements
+  top_active_hours: Array<{
+    hour: number;
+    message_count: number;
+  }>;
 }
 
 // Map structure for users.json
@@ -86,4 +101,86 @@ export interface UserMap {
     longest_gap_break?: number;
     award?: UserAward;
   };
+}
+
+export interface MessagingStyle {
+  user_id: number;
+  avg_message_length_words: number;
+  emoji_count: number;
+  emoji_density: number;
+  question_rate: number;
+  exclamation_rate: number;
+  median_reply_latency_seconds: number | null;
+  max_consecutive_messages: number;
+  chronotype_hour: number;
+  chronotype_label: string;
+}
+
+export interface Centrality {
+  user_id: number;
+  degree: number;
+  betweenness_centrality: number;
+  pagerank: number;
+}
+
+export interface TopicLoyalty {
+  user_id: number;
+  loyalty_score: number;
+  dominant_topic_id: number;
+  dominant_topic_ratio: number;
+}
+
+export interface TopicMetricsExtra {
+  topic_id: number;
+  duration_hours: number;
+  revival_count: number;
+  top_participants: Array<{user_id: number; message_count: number}>;
+  highlight_quotes: Array<{
+    seq: number;
+    text: string;
+    sender_qq: number;
+    sender_nickname: string;
+    reference_count: number;
+  }>;
+  firestarter_user_id: number;
+}
+
+export interface AchievementStats {
+  night_owls_count: number;
+  sub_60s_responders_count: number;
+  reviver_count: number;
+  firestarter_5plus_count: number;
+  monologuer_5plus_count: number;
+}
+
+export interface UserPersona {
+  user_id: number;
+  top_topics: Array<{topic_id: number; message_count: number; rank: number}>;
+  active_hours: number[];
+  firestarter_topics_count: number;
+  reviver_count: number;
+  top_quoted_messages: Array<{seq: number; text: string; reference_count: number}>;
+}
+
+export interface UserActivityMetric {
+  user_id: number;
+  nickname: string;
+  activity_score: number; // 0-100 scale
+  message_count: number;
+  topic_participation_count: number;
+  reply_engagement: number; // replies sent + received
+  active_days: number;
+  consistency_factor: number; // 0-1 scale
+  breakdown: {
+    message_score: number;
+    topic_score: number;
+    engagement_score: number;
+    days_score: number;
+    consistency_bonus: number; // as percentage
+  };
+}
+
+// Map structure for user_activity_metrics.json
+export interface UserActivityMetricsMap {
+  [key: string]: UserActivityMetric;
 }

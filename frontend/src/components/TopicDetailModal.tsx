@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react';
-import { X, MessageSquare, Users, Star } from 'lucide-react';
+import { X, MessageSquare, Users, Star, Clock, RotateCcw } from 'lucide-react';
 import type { Topic, UserMap } from '../types/data';
+import { useData } from '../contexts/DataContext';
+import QuoteCard from './viz/QuoteCard';
 
 interface TopicDetailModalProps {
   topic: Topic | null;
@@ -10,9 +12,18 @@ interface TopicDetailModalProps {
 }
 
 const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClose }) => {
+  const { topicMetricsExtra, loadTopicMetricsExtra } = useData();
+
+  useEffect(() => {
+    if (topic) {
+      loadTopicMetricsExtra();
+    }
+  }, [topic, loadTopicMetricsExtra]);
+
   if (!topic) return null;
 
   const isOpen = !!topic;
+  const extra = topicMetricsExtra?.[topic.topic_id];
 
   // Mock Keywords (if not present)
   const keywords = topic.keywords ? Object.entries(topic.keywords).sort((a,b) => b[1] - a[1]).slice(0, 10) : [];
@@ -100,7 +111,7 @@ const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClo
                      <div>
                        <h4 className="text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider">关键词</h4>
                        <div className="flex flex-wrap gap-2">
-                         {keywords.map(([word, score]) => (
+                         {keywords.map(([word]) => (
                            <span key={word} className="px-3 py-1 bg-slate-800 rounded-full text-xs text-gray-300 border border-white/5">
                              #{word}
                            </span>
@@ -109,10 +120,72 @@ const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClo
                      </div>
                    )}
 
+                   {/* Topic Metrics (Duration & Revivals) */}
+                   {extra && (
+                     <div>
+                       <h4 className="text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider">话题指标</h4>
+                       <div className="grid grid-cols-2 gap-4">
+                         <div className="bg-white/5 p-3 rounded-lg text-center">
+                           <div className="flex justify-center mb-1"><Clock size={18} className="text-cyan-400" /></div>
+                           <div className="text-xl font-bold text-white">{extra.duration_hours.toFixed(1)}小时</div>
+                           <div className="text-[10px] uppercase text-gray-500 tracking-wider">持续时长</div>
+                         </div>
+                         <div className="bg-white/5 p-3 rounded-lg text-center">
+                           <div className="flex justify-center mb-1"><RotateCcw size={18} className="text-purple-400" /></div>
+                           <div className="text-xl font-bold text-white">{extra.revival_count}次</div>
+                           <div className="text-[10px] uppercase text-gray-500 tracking-wider">话题复燃</div>
+                         </div>
+                       </div>
+                     </div>
+                   )}
+
+                   {/* Top Participants */}
+                   {extra && extra.top_participants && extra.top_participants.length > 0 && (
+                     <div>
+                       <h4 className="text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider">最活跃成员</h4>
+                       <div className="flex flex-wrap gap-2">
+                         {extra.top_participants.slice(0, 8).map(p => (
+                           <div key={p.user_id} className="flex items-center gap-2 bg-white/5 px-3 py-2 rounded-lg border border-white/10">
+                             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white">
+                               {(users[p.user_id]?.nickname || String(p.user_id))[0]}
+                             </div>
+                             <div>
+                               <div className="text-xs text-white font-medium">
+                                 {users[p.user_id]?.nickname || p.user_id}
+                               </div>
+                               <div className="text-[10px] text-gray-500">
+                                 {p.message_count} 条消息
+                               </div>
+                             </div>
+                           </div>
+                         ))}
+                       </div>
+                     </div>
+                   )}
+
+                   {/* Highlight Quotes */}
+                   {extra && extra.highlight_quotes && extra.highlight_quotes.length > 0 && (
+                     <details className="group">
+                       <summary className="cursor-pointer text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider hover:text-cyan-400 transition-colors">
+                         💬 金句精选 ({extra.highlight_quotes.length})
+                       </summary>
+                       <div className="space-y-3 mt-3">
+                         {extra.highlight_quotes.map(q => (
+                           <QuoteCard 
+                             key={q.seq}
+                             text={q.text}
+                             author={q.sender_nickname}
+                             refs={q.reference_count}
+                           />
+                         ))}
+                       </div>
+                     </details>
+                   )}
+
                    {/* Participants List */}
                    {(topic.participants && topic.participants.length > 0) && (
                    <div>
-                      <h4 className="text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider">参与成员</h4>
+                      <h4 className="text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider">全部参与成员</h4>
                       <div className="flex flex-wrap gap-3">
                          {topic.participants.slice(0, 15).map(uid => (
                             <div key={uid} className="flex items-center gap-2 bg-white/5 pr-3 rounded-full">

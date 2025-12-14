@@ -6,8 +6,8 @@ Compute statistics: topic enrichment, user stats, and social graph.
 """
 
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import timedelta
+from typing import Any, Dict, List, Tuple
 
 from .io import parse_ts
 
@@ -644,5 +644,453 @@ def compute_user_persona(
             "top_quoted_messages": top_quoted_messages,
         }
 
+    return result
+
+
+def compute_user_messaging_style(
+    enriched_messages: List[Dict[str, Any]],
+    user_persona: Dict[int, Dict[str, Any]],
+) -> Dict[int, Dict[str, Any]]:
+    """
+    Compute messaging style metrics for each user:
+    - avg_message_length_words
+    - emoji_count, emoji_density
+    - question_rate, exclamation_rate
+    - median_reply_latency_seconds
+    - max_consecutive_messages
+    - chronotype_hour, chronotype_label
+    """
+    import re
+    import statistics
+    
+    # Emoji regex pattern
+    emoji_pattern = re.compile(
+        "["
+        "\U0001F600-\U0001F64F"  # emoticons
+        "\U0001F300-\U0001F5FF"  # symbols & pictographs
+        "\U0001F680-\U0001F6FF"  # transport & map symbols
+        "\U0001F1E0-\U0001F1FF"  # flags
+        "\U00002702-\U000027B0"
+        "\U000024C2-\U0001F251"
+        "]+",
+        flags=re.UNICODE
+    )
+    
+    # Build user -> messages mapping
+    user_messages: Dict[int, List[Dict]] = defaultdict(list)
+    for msg in enriched_messages:
+        user_id = msg.get("sender_qq")
+        if user_id:
+            user_messages[user_id].append(msg)
+    
+    # Build seq -> message lookup for reply latency
+    seq_to_msg: Dict[int, Dict] = {}
+    for msg in enriched_messages:
+        seq = msg.get("seq")
+        if seq:
+            seq_to_msg[seq] = msg
+    
+    result = {}
+    for user_id, msgs in user_messages.items():
+        # Sort messages by timestamp
+        sorted_msgs = sorted(msgs, key=lambda m: m.get("timestamp", ""))
+        
+        # Message length
+        word_counts = []
+        for msg in sorted_msgs:
+            content = msg.get("content", "")
+            if content:
+                words = content.split()
+                word_counts.append(len(words))
+        avg_length = statistics.mean(word_counts) if word_counts else 0
+        
+        # Emoji analysis
+        emoji_count = 0
+        for msg in sorted_msgs:
+            content = msg.get("content", "")
+            emoji_count += len(emoji_pattern.findall(content))
+        emoji_density = emoji_count / len(sorted_msgs) if sorted_msgs else 0
+        
+        # Question and exclamation rate
+        question_count = sum(1 for msg in sorted_msgs if "?" in msg.get("content", ""))
+        exclamation_count = sum(1 for msg in sorted_msgs if "!" in msg.get("content", ""))
+        question_rate = (question_count / len(sorted_msgs) * 100) if sorted_msgs else 0
+        exclamation_rate = (exclamation_count / len(sorted_msgs) * 100) if sorted_msgs else 0
+        
+        # Reply latency (time from being replied/quoted to replying back)
+        latencies = []
+        for msg in sorted_msgs:
+            reply_seq = msg.get("reply_seq") or msg.get("quote_seq")
+            if reply_seq and reply_seq in seq_to_msg:
+                target_msg = seq_to_msg[reply_seq]
+                try:
+                    current_ts = parse_ts(msg.get("timestamp", ""))
+                    target_ts = parse_ts(target_msg.get("timestamp", ""))
+                    if current_ts > target_ts:
+                        latency = (current_ts - target_ts).total_seconds()
+                        if 0 < latency < 86400 * 7:  # Within 7 days
+                            latencies.append(latency)
+                except Exception:
+                    pass
+        median_latency = statistics.median(latencies) if latencies else None
+        
+        # Max consecutive messages
+        max_consecutive = 1
+        current_consecutive = 1
+        for i in range(1, len(sorted_msgs)):
+            prev_sender = sorted_msgs[i - 1].get("sender_qq")
+            curr_sender = sorted_msgs[i].get("sender_qq")
+            if prev_sender == curr_sender == user_id:
+                current_consecutive += 1
+                max_consecutive = max(max_consecutive, current_consecutive)
+            else:
+                current_consecutive = 1
+        
+        # Chronotype (from active_hours)
+        persona = user_persona.get(user_id, {})
+        active_hours = persona.get("active_hours", [0] * 24)
+        total_msgs = sum(active_hours)
+        if total_msgs > 0:
+            weighted_sum = sum(hour * count for hour, count in enumerate(active_hours))
+            chronotype_hour = weighted_sum / total_msgs
+        else:
+            chronotype_hour = 12.0  # Default to noon
+        
+        # Label based on centroid
+        if chronotype_hour < 6:
+            chronotype_label = "Insomniac"
+        elif chronotype_hour < 12:
+            chronotype_label = "Morning Person"
+        elif chronotype_hour < 18:
+            chronotype_label = "Normal"
+        else:
+            chronotype_label = "Night Owl"
+        
+        result[user_id] = {
+            "user_id": user_id,
+            "avg_message_length_words": round(avg_length, 1),
+            "emoji_count": emoji_count,
+            "emoji_density": round(emoji_density, 2),
+            "question_rate": round(question_rate, 1),
+            "exclamation_rate": round(exclamation_rate, 1),
+            "median_reply_latency_seconds": round(median_latency, 1) if median_latency else None,
+            "max_consecutive_messages": max_consecutive,
+            "chronotype_hour": round(chronotype_hour, 1),
+            "chronotype_label": chronotype_label,
+        }
+    
+    return result
+
+
+def compute_social_centrality(
+    graph_data: Dict[str, Any],
+) -> Dict[int, Dict[str, Any]]:
+    """
+    Compute social network centrality metrics:
+    - degree
+    - betweenness_centrality
+    - pagerank
+    
+    Uses simple algorithms (no NetworkX dependency for now)
+    """
+    nodes = graph_data.get("nodes", [])
+    edges = graph_data.get("edges", [])
+    
+    # Build adjacency structure
+    degree: Dict[int, int] = defaultdict(int)
+    adjacency: Dict[int, set] = defaultdict(set)
+    
+    for edge in edges:
+        src = int(edge["source"])
+        tgt = int(edge["target"])
+        weight = edge.get("weight", 1)
+        
+        degree[src] += weight
+        degree[tgt] += weight
+        adjacency[src].add(tgt)
+        adjacency[tgt].add(src)
+    
+    # Simple PageRank (power iteration)
+    node_ids = [int(n["id"]) for n in nodes]
+    pagerank = {nid: 1.0 / len(node_ids) for nid in node_ids}
+    damping = 0.85
+    
+    for _ in range(20):  # 20 iterations
+        new_pagerank = {}
+        for nid in node_ids:
+            incoming = [
+                src for src in node_ids 
+                if nid in adjacency[src]
+            ]
+            rank_sum = sum(
+                pagerank[src] / max(len(adjacency[src]), 1)
+                for src in incoming
+            )
+            new_pagerank[nid] = (1 - damping) / len(node_ids) + damping * rank_sum
+        pagerank = new_pagerank
+    
+    # Normalize PageRank
+    max_pr = max(pagerank.values()) if pagerank else 1
+    if max_pr > 0:
+        pagerank = {k: v / max_pr for k, v in pagerank.items()}
+    
+    # Simple betweenness (approximation using degree and clustering)
+    betweenness = {}
+    for nid in node_ids:
+        neighbors = adjacency[nid]
+        if len(neighbors) < 2:
+            betweenness[nid] = 0.0
+        else:
+            # Count edges between neighbors
+            edges_between = 0
+            for n1 in neighbors:
+                for n2 in neighbors:
+                    if n1 < n2 and n2 in adjacency[n1]:
+                        edges_between += 1
+            max_edges = len(neighbors) * (len(neighbors) - 1) / 2
+            clustering = edges_between / max_edges if max_edges > 0 else 0
+            # Betweenness inversely related to clustering
+            betweenness[nid] = (1 - clustering) * len(neighbors) / len(node_ids)
+    
+    result = {}
+    for nid in node_ids:
+        result[nid] = {
+            "user_id": nid,
+            "degree": degree.get(nid, 0),
+            "betweenness_centrality": round(betweenness.get(nid, 0), 3),
+            "pagerank": round(pagerank.get(nid, 0), 3),
+        }
+    
+    return result
+
+
+def compute_topic_loyalty_score(
+    enriched_messages: List[Dict[str, Any]],
+    topic_stats: Dict[int, Dict[str, Any]],
+) -> Dict[int, Dict[str, Any]]:
+    """
+    Compute topic loyalty (Gini coefficient) for each user.
+    0 = explorer (messages evenly distributed across topics)
+    1 = specialist (messages concentrated in few topics)
+    """
+    # Build user -> topic -> message count mapping
+    user_topic_counts: Dict[int, Counter] = defaultdict(Counter)
+    
+    for msg in enriched_messages:
+        user_id = msg.get("sender_qq")
+        topic_id = msg.get("topic_id")
+        if user_id and topic_id is not None and topic_id != -1:
+            user_topic_counts[user_id][topic_id] += 1
+    
+    result = {}
+    for user_id, topic_counts in user_topic_counts.items():
+        counts = sorted(topic_counts.values(), reverse=True)
+        
+        if not counts:
+            result[user_id] = {
+                "user_id": user_id,
+                "loyalty_score": 0.0,
+                "dominant_topic_id": -1,
+                "dominant_topic_ratio": 0.0,
+            }
+            continue
+        
+        # Gini coefficient
+        n = len(counts)
+        total = sum(counts)
+        cumsum = 0
+        gini_sum = 0
+        for i, count in enumerate(counts):
+            cumsum += count
+            gini_sum += (2 * (i + 1) - n - 1) * count
+        gini = gini_sum / (n * total) if n > 0 and total > 0 else 0
+        
+        # Dominant topic
+        dominant_topic_id = topic_counts.most_common(1)[0][0]
+        dominant_count = topic_counts[dominant_topic_id]
+        dominant_ratio = dominant_count / total if total > 0 else 0
+        
+        result[user_id] = {
+            "user_id": user_id,
+            "loyalty_score": round(gini, 3),
+            "dominant_topic_id": dominant_topic_id,
+            "dominant_topic_ratio": round(dominant_ratio, 3),
+        }
+    
+    return result
+
+
+def compute_achievement_counts(
+    user_messaging_style: Dict[int, Dict[str, Any]],
+    user_persona: Dict[int, Dict[str, Any]],
+) -> Dict[str, int]:
+    """
+    Compute group-wide achievement counts for Hall of Fame.
+    """
+    night_owls = sum(
+        1 for style in user_messaging_style.values()
+        if style.get("chronotype_label") == "Night Owl"
+    )
+    
+    sub_60s_responders = sum(
+        1 for style in user_messaging_style.values()
+        if style.get("median_reply_latency_seconds") is not None
+        and style["median_reply_latency_seconds"] < 60
+    )
+    
+    revivers = sum(
+        1 for persona in user_persona.values()
+        if persona.get("reviver_count", 0) > 0
+    )
+    
+    firestarter_5plus = sum(
+        1 for persona in user_persona.values()
+        if persona.get("firestarter_topics_count", 0) >= 5
+    )
+    
+    monologuer_5plus = sum(
+        1 for style in user_messaging_style.values()
+        if style.get("max_consecutive_messages", 0) >= 5
+    )
+    
+    return {
+        "night_owls_count": night_owls,
+        "sub_60s_responders_count": sub_60s_responders,
+        "reviver_count": revivers,
+        "firestarter_5plus_count": firestarter_5plus,
+        "monologuer_5plus_count": monologuer_5plus,
+    }
+
+
+def compute_user_activity_metric(
+    enriched_messages: List[Dict[str, Any]],
+    user_stats: Dict[int, Dict[str, Any]],
+) -> Dict[int, Dict[str, Any]]:
+    """
+    Compute a comprehensive activity metric for each user (0-100 scale).
+    
+    The metric combines:
+    - Message volume (normalized)
+    - Topic participation breadth (normalized)
+    - Reply engagement (replies sent + received, normalized)
+    - Active days (unique days active, normalized)
+    - Consistency factor (penalizes burst-only activity)
+    
+    Returns a dict with user_id -> {
+        "user_id": int,
+        "nickname": str,
+        "activity_score": float (0-100),
+        "message_count": int,
+        "topic_participation_count": int,
+        "reply_engagement": int (replies sent + received),
+        "active_days": int,
+        "consistency_factor": float (0-1),
+        "breakdown": {
+            "message_score": float,
+            "topic_score": float,
+            "engagement_score": float,
+            "days_score": float,
+            "consistency_bonus": float  # as percentage
+        }
+    }
+    """
+    # Get total stats for normalization
+    all_user_ids = set(user_stats.keys())
+    if not all_user_ids:
+        return {}
+    
+    # Calculate max values for normalization
+    max_messages = max((stats.get("message_count", 0) for stats in user_stats.values()), default=1)
+    max_topics = max((stats.get("topic_participation_count", 0) for stats in user_stats.values()), default=1)
+    max_replies = max(
+        (stats.get("reply_sent_count", 0) + stats.get("reply_received_count", 0) 
+         for stats in user_stats.values()), 
+        default=1
+    )
+    
+    # Calculate total time span for active days normalization
+    all_timestamps = []
+    user_messages_by_date = defaultdict(lambda: defaultdict(int))
+    
+    for msg in enriched_messages:
+        user_id = msg.get("sender_qq")
+        timestamp = msg.get("timestamp")
+        if user_id and timestamp:
+            try:
+                ts = parse_ts(timestamp)
+                date_key = ts.date().isoformat()
+                user_messages_by_date[user_id][date_key] += 1
+                all_timestamps.append(ts)
+            except Exception:
+                pass
+    
+    # Calculate max active days for normalization
+    max_active_days = max(
+        (len(dates) for dates in user_messages_by_date.values()),
+        default=1
+    )
+    
+    result = {}
+    for user_id, stats in user_stats.items():
+        nickname = stats.get("nickname", f"User_{user_id}")
+        message_count = stats.get("message_count", 0)
+        topic_count = stats.get("topic_participation_count", 0)
+        reply_sent = stats.get("reply_sent_count", 0)
+        reply_received = stats.get("reply_received_count", 0)
+        reply_engagement = reply_sent + reply_received
+        
+        # Active days
+        active_days = len(user_messages_by_date.get(user_id, {}))
+        
+        # Consistency factor: penalize users who only have activity on very few days
+        # Formula: active_days / max(1, message_count / 10)
+        # This gives higher score to users who spread messages across more days
+        if message_count > 0:
+            expected_days_for_volume = max(1, message_count / 10)  # Roughly 10 msgs per day expected
+            consistency_factor = min(1.0, active_days / expected_days_for_volume)
+        else:
+            consistency_factor = 0.0
+        
+        # Normalize components (0-100 scale)
+        message_score = min(100.0, (message_count / max_messages) * 100) if max_messages > 0 else 0.0
+        topic_score = min(100.0, (topic_count / max_topics) * 100) if max_topics > 0 else 0.0
+        engagement_score = min(100.0, (reply_engagement / max_replies) * 100) if max_replies > 0 else 0.0
+        days_score = min(100.0, (active_days / max_active_days) * 100) if max_active_days > 0 else 0.0
+        
+        # Weighted combination (weights can be adjusted)
+        # Message volume: 30%, Topics: 20%, Engagement: 25%, Active days: 15%, Consistency: 10%
+        base_score = (
+            message_score * 0.30 +
+            topic_score * 0.20 +
+            engagement_score * 0.25 +
+            days_score * 0.15
+        )
+        
+        # Apply consistency factor as a multiplier (not penalty, but bonus)
+        # Users with better consistency get up to 10% bonus
+        consistency_bonus = consistency_factor * 0.10
+        final_score = base_score * (1.0 + consistency_bonus)
+        
+        # Cap at 100
+        activity_score = min(100.0, final_score)
+        
+        result[user_id] = {
+            "user_id": user_id,
+            "nickname": nickname,
+            "activity_score": round(activity_score, 2),
+            "message_count": message_count,
+            "topic_participation_count": topic_count,
+            "reply_engagement": reply_engagement,
+            "active_days": active_days,
+            "consistency_factor": round(consistency_factor, 3),
+            "breakdown": {
+                "message_score": round(message_score, 2),
+                "topic_score": round(topic_score, 2),
+                "engagement_score": round(engagement_score, 2),
+                "days_score": round(days_score, 2),
+                "consistency_bonus": round(consistency_bonus * 100, 2),  # As percentage
+            }
+        }
+    
     return result
 

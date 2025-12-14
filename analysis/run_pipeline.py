@@ -40,8 +40,13 @@ from analysis.pipeline.io import (
 from analysis.pipeline.keywords import compute_topic_keywords
 from analysis.pipeline.stats import (
     build_social_graph,
+    compute_achievement_counts,
     compute_global_stats,
+    compute_social_centrality,
+    compute_topic_loyalty_score,
     compute_topic_metrics_extra,
+    compute_user_activity_metric,
+    compute_user_messaging_style,
     compute_user_persona,
     compute_user_stats,
     enrich_topics,
@@ -58,6 +63,11 @@ REQUIRED_FILES = [
     "topic_metrics_extra.json",
     "user_persona.json",
     "topic_keywords.json",
+    "user_messaging_style.json",
+    "social_centrality.json",
+    "topic_loyalty.json",
+    "achievements.json",
+    "user_activity_metrics.json",
 ]
 
 
@@ -157,6 +167,27 @@ def build_frontend_assets(
         keywords_topk=keywords_topk,
         stopwords_path=str(stopwords_path) if stopwords_path else None,
     )
+    
+    # Compute new metrics
+    user_messaging_style = compute_user_messaging_style(
+        enriched_messages,
+        user_persona,
+    )
+    social_centrality = compute_social_centrality(graph_data)
+    topic_loyalty = compute_topic_loyalty_score(
+        enriched_messages,
+        topic_stats,
+    )
+    achievements = compute_achievement_counts(
+        user_messaging_style,
+        user_persona,
+    )
+    
+    # Compute user activity metrics
+    user_activity_metrics = compute_user_activity_metric(
+        enriched_messages,
+        user_stats,
+    )
 
     print(f"[5] Writing frontend files to {out_dir} ...")
     ensure_dir(str(out_dir))
@@ -203,6 +234,32 @@ def build_frontend_assets(
     topic_keywords_str = {str(k): v for k, v in topic_keywords.items()}
     write_json(str(topic_keywords_path), topic_keywords_str)
     written.append(topic_keywords_path)
+    
+    # Write new metric files
+    user_messaging_style_path = out_dir / "user_messaging_style.json"
+    user_messaging_style_str = {str(k): v for k, v in user_messaging_style.items()}
+    write_json(str(user_messaging_style_path), user_messaging_style_str)
+    written.append(user_messaging_style_path)
+    
+    social_centrality_path = out_dir / "social_centrality.json"
+    social_centrality_str = {str(k): v for k, v in social_centrality.items()}
+    write_json(str(social_centrality_path), social_centrality_str)
+    written.append(social_centrality_path)
+    
+    topic_loyalty_path = out_dir / "topic_loyalty.json"
+    topic_loyalty_str = {str(k): v for k, v in topic_loyalty.items()}
+    write_json(str(topic_loyalty_path), topic_loyalty_str)
+    written.append(topic_loyalty_path)
+    
+    achievements_path = out_dir / "achievements.json"
+    write_json(str(achievements_path), achievements)
+    written.append(achievements_path)
+    
+    # Write user activity metrics
+    user_activity_metrics_path = out_dir / "user_activity_metrics.json"
+    user_activity_metrics_str = {str(k): v for k, v in user_activity_metrics.items()}
+    write_json(str(user_activity_metrics_path), user_activity_metrics_str)
+    written.append(user_activity_metrics_path)
 
     return written
 

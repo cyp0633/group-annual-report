@@ -1,14 +1,42 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import type { MetaData, Topic, UserMap, GraphData } from '../types/data';
+import type { 
+  MetaData, 
+  Topic, 
+  UserMap, 
+  GraphData,
+  GlobalStats,
+  TopicMetricsExtra,
+  UserPersona,
+  MessagingStyle,
+  Centrality,
+  TopicLoyalty,
+  AchievementStats
+} from '../types/data';
 
 interface DataContextType {
   meta: MetaData | null;
   timeline: Topic[];
   users: UserMap;
   graphData: GraphData | null;
+  globalStats: GlobalStats | null;
+  topicMetricsExtra: Record<string, TopicMetricsExtra> | null;
+  userPersona: Record<string, UserPersona> | null;
+  userMessagingStyle: Record<string, MessagingStyle> | null;
+  socialCentrality: Record<string, Centrality> | null;
+  topicLoyalty: Record<string, TopicLoyalty> | null;
+  achievements: AchievementStats | null;
+  topicKeywords: Record<string, string[]> | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
+  loadGlobalStats: () => Promise<void>;
+  loadTopicMetricsExtra: () => Promise<void>;
+  loadUserPersona: () => Promise<void>;
+  loadUserMessagingStyle: () => Promise<void>;
+  loadSocialCentrality: () => Promise<void>;
+  loadTopicLoyalty: () => Promise<void>;
+  loadAchievements: () => Promise<void>;
+  loadTopicKeywords: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -18,6 +46,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [timeline, setTimeline] = useState<Topic[]>([]);
   const [users, setUsers] = useState<UserMap>({});
   const [graphData, setGraphData] = useState<GraphData | null>(null);
+  const [globalStats, setGlobalStats] = useState<GlobalStats | null>(null);
+  const [topicMetricsExtra, setTopicMetricsExtra] = useState<Record<string, TopicMetricsExtra> | null>(null);
+  const [userPersona, setUserPersona] = useState<Record<string, UserPersona> | null>(null);
+  const [userMessagingStyle, setUserMessagingStyle] = useState<Record<string, MessagingStyle> | null>(null);
+  const [socialCentrality, setSocialCentrality] = useState<Record<string, Centrality> | null>(null);
+  const [topicLoyalty, setTopicLoyalty] = useState<Record<string, TopicLoyalty> | null>(null);
+  const [achievements, setAchievements] = useState<AchievementStats | null>(null);
+  const [topicKeywords, setTopicKeywords] = useState<Record<string, string[]> | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,8 +112,136 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loadGlobalStats = async () => {
+    if (globalStats) return;
+    try {
+      const res = await fetch('/data/global_stats.json');
+      if (res.ok) {
+        const data = await res.json();
+        setGlobalStats(data);
+      }
+    } catch (err) {
+      console.error("Failed to load global stats", err);
+    }
+  };
+
+  const loadTopicMetricsExtra = async () => {
+    if (topicMetricsExtra) return;
+    try {
+      const res = await fetch('/data/topic_metrics_extra.json');
+      if (res.ok) {
+        const data = await res.json();
+        setTopicMetricsExtra(data);
+      }
+    } catch (err) {
+      console.error("Failed to load topic metrics extra", err);
+    }
+  };
+
+  const loadUserPersona = async () => {
+    if (userPersona) return;
+    try {
+      const res = await fetch('/data/user_persona.json');
+      if (res.ok) {
+        const data = await res.json();
+        setUserPersona(data);
+      }
+    } catch (err) {
+      console.error("Failed to load user persona", err);
+    }
+  };
+
+  const loadUserMessagingStyle = async () => {
+    if (userMessagingStyle) return;
+    try {
+      const res = await fetch('/data/user_messaging_style.json');
+      if (res.ok) {
+        const data = await res.json();
+        setUserMessagingStyle(data);
+      }
+    } catch (err) {
+      console.error("Failed to load user messaging style", err);
+    }
+  };
+
+  const loadSocialCentrality = async () => {
+    if (socialCentrality) return;
+    try {
+      const res = await fetch('/data/social_centrality.json');
+      if (res.ok) {
+        const data = await res.json();
+        setSocialCentrality(data);
+      }
+    } catch (err) {
+      console.error("Failed to load social centrality", err);
+    }
+  };
+
+  const loadTopicLoyalty = async () => {
+    if (topicLoyalty) return;
+    try {
+      const res = await fetch('/data/topic_loyalty.json');
+      if (res.ok) {
+        const data = await res.json();
+        setTopicLoyalty(data);
+      }
+    } catch (err) {
+      console.error("Failed to load topic loyalty", err);
+    }
+  };
+
+  const loadAchievements = async () => {
+    if (achievements) return;
+    try {
+      const res = await fetch('/data/achievements.json');
+      if (res.ok) {
+        const data = await res.json();
+        setAchievements(data);
+      }
+    } catch (err) {
+      console.error("Failed to load achievements", err);
+    }
+  };
+
+  const loadTopicKeywords = async () => {
+    if (topicKeywords) return;
+    try {
+      const res = await fetch('/data/topic_keywords.json');
+      if (res.ok) {
+        const data = await res.json();
+        setTopicKeywords(data);
+      }
+    } catch (err) {
+      console.error("Failed to load topic keywords", err);
+    }
+  };
+
   return (
-    <DataContext.Provider value={{ meta, timeline, users, graphData, isLoading, error, loadGraphData }}>
+    <DataContext.Provider value={{ 
+      meta, 
+      timeline, 
+      users, 
+      graphData, 
+      globalStats,
+      topicMetricsExtra,
+      userPersona,
+      userMessagingStyle,
+      socialCentrality,
+      topicLoyalty,
+      achievements,
+      topicKeywords,
+      isLoading, 
+      error, 
+      loadGraphData,
+      loadGlobalStats,
+      loadTopicMetricsExtra,
+      loadUserPersona,
+      loadUserMessagingStyle,
+      loadSocialCentrality,
+      loadTopicLoyalty,
+      loadAchievements,
+      loadTopicKeywords,
+    }}>
       {children}
     </DataContext.Provider>
   );

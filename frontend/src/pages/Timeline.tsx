@@ -4,16 +4,23 @@ import { Link, useSearchParams } from 'react-router-dom';
 import TimelineItem from '../components/TimelineItem';
 import StreamgraphNavigator from '../components/viz/StreamgraphNavigator';
 import TopicDetailModal from '../components/TopicDetailModal';
+import YearCalendarHeatmap from '../components/viz/YearCalendarHeatmap';
 import type { Topic } from '../types/data';
 import { ChevronDown } from 'lucide-react';
 
 const Timeline: React.FC = () => {
-  const { timeline, users, isLoading } = useData();
+  const { timeline, users, isLoading, globalStats, loadGlobalStats } = useData();
   const [expandedMonths, setExpandedMonths] = useState<Record<string, boolean>>({});
   const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
+  const [filteredDate, setFilteredDate] = useState<string | null>(null);
   const monthRefs = useRef<Record<string, HTMLDivElement | null>>({});
   
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Load global stats
+  useEffect(() => {
+    loadGlobalStats();
+  }, [loadGlobalStats]);
 
   // Handle URL Query Params
   useEffect(() => {
@@ -46,14 +53,19 @@ const Timeline: React.FC = () => {
     const groups: Record<string, Topic[]> = {};
     const sorted = [...timeline].sort((a, b) => new Date(a.start_ts).getTime() - new Date(b.start_ts).getTime());
     
-    sorted.forEach(topic => {
+    // Filter by date if filteredDate is set
+    const filtered = filteredDate 
+      ? sorted.filter(topic => topic.start_ts.startsWith(filteredDate))
+      : sorted;
+    
+    filtered.forEach(topic => {
       const date = new Date(topic.start_ts);
       const key = `${date.getFullYear()}年${date.getMonth() + 1}月`;
       if (!groups[key]) groups[key] = [];
       groups[key].push(topic);
     });
     return groups;
-  }, [timeline]);
+  }, [timeline, filteredDate]);
 
   const scrollToMonth = (month: string) => {
     const el = monthRefs.current[month];
@@ -99,6 +111,30 @@ const Timeline: React.FC = () => {
               点击图表可跳转至对应月份
             </p>
         </div>
+
+        {/* Activity Calendar Heatmap */}
+        {globalStats && globalStats.date_series && (
+          <div className="mb-12">
+            <h2 className="text-xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-500">
+              活跃日历
+            </h2>
+            <YearCalendarHeatmap 
+              data={globalStats.date_series}
+              onDayClick={(date) => setFilteredDate(date)}
+            />
+            {filteredDate && (
+              <div className="mt-4 text-sm text-gray-400 text-center">
+                已筛选: {filteredDate}
+                <button 
+                  onClick={() => setFilteredDate(null)}
+                  className="ml-3 text-cyan-400 hover:text-cyan-300 underline"
+                >
+                  清除筛选
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="space-y-16">
           {Object.entries(groupedTimeline).map(([month, topics]) => {

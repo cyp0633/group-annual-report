@@ -1,7 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronRight, ChevronLeft, X, Share2, Download } from 'lucide-react';
-import type { User, Topic, UserMap } from '../types/data';
+import { X } from 'lucide-react';
+import type { Topic, UserMap } from '../types/data';
+import { useData } from '../contexts/DataContext';
+import MetricCard from './viz/MetricCard';
+import RadarChart from './viz/RadarChart';
+import BingoGrid from './viz/BingoGrid';
+import QuoteCard from './viz/QuoteCard';
 
 interface StoryModeProps {
   user: any; // Use any to bypass inconsistent type definitions between User and UserMap value
@@ -29,6 +34,30 @@ const VARIANTS = {
 
 const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose }) => {
   const [[page, direction], setPage] = useState([0, 0]);
+
+  // Load additional data
+  const {
+    userPersona,
+    userMessagingStyle,
+    socialCentrality,
+    topicLoyalty,
+    loadUserPersona,
+    loadUserMessagingStyle,
+    loadSocialCentrality,
+    loadTopicLoyalty,
+  } = useData();
+
+  useEffect(() => {
+    loadUserPersona();
+    loadUserMessagingStyle();
+    loadSocialCentrality();
+    loadTopicLoyalty();
+  }, []);
+
+  const persona = userPersona?.[user.user_id];
+  const messagingStyle = userMessagingStyle?.[user.user_id];
+  const centrality = socialCentrality?.[user.user_id];
+  const loyalty = topicLoyalty?.[user.user_id];
 
   // --- Derived Stats ---
   const stats = useMemo(() => {
@@ -60,6 +89,23 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
 
     return { rank, percentile, topTopics, bestFriend, bestFriendCount: bestFriendId ? interactionMap[bestFriendId] : 0 };
   }, [user, usersMap, timeline]);
+
+  // Helper: Get messaging style label
+  const getStyleLabel = (style: typeof messagingStyle) => {
+    if (!style) return "神秘人";
+    if (style.avg_message_length_words > 30) return "长篇大论者";
+    if (style.max_consecutive_messages >= 5) return "连珠炮";
+    if (style.median_reply_latency_seconds && style.median_reply_latency_seconds < 60) return "闪电侠";
+    if (style.question_rate > 20) return "好奇宝宝";
+    return "随性聊天者";
+  };
+
+  // Helper: Get loyalty label
+  const getLoyaltyLabel = (score: number) => {
+    if (score > 0.7) return "专家";
+    if (score > 0.4) return "爱好者";
+    return "全能选手";
+  };
 
   const slides = [
     // Slide 0: Intro
@@ -96,26 +142,79 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
       content: (
         <div className="flex flex-col items-center justify-center h-full text-center p-8">
            <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">年度活跃度</h3>
-           <motion.div initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mb-12">
+           <motion.div initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mb-8">
              <div className="text-7xl font-black text-cyan-400 mb-2">{user.message_count.toLocaleString()}</div>
              <div className="text-xl">条消息</div>
            </motion.div>
-           <motion.div initial={{ y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.3 }} className="bg-white/10 p-6 rounded-2xl backdrop-blur-sm border border-white/10">
+           <motion.div initial={{ y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.3 }} className="bg-white/10 p-6 rounded-2xl backdrop-blur-sm border border-white/10 mb-6">
               <p className="text-2xl leading-relaxed">
                 你击败了全群 <span className="text-yellow-400 font-bold text-3xl">{stats.percentile}%</span> 的用户
               </p>
               <p className="text-sm text-gray-400 mt-2">全群排名第 {stats.rank}</p>
            </motion.div>
+           {messagingStyle && (
+             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }} className="flex items-center gap-2 text-lg">
+               <span className="text-2xl">
+                 {messagingStyle.chronotype_label === "Night Owl" ? "🌙" : 
+                  messagingStyle.chronotype_label === "Morning Person" ? "🌅" :
+                  messagingStyle.chronotype_label === "Insomniac" ? "😴" : "☀️"}
+               </span>
+               <span className="text-cyan-300">
+                 你是一只 <span className="font-bold">{messagingStyle.chronotype_label === "Night Owl" ? "夜猫子" : 
+                  messagingStyle.chronotype_label === "Morning Person" ? "早起鸟" :
+                  messagingStyle.chronotype_label === "Insomniac" ? "失眠星人" : "正常人"}</span>
+               </span>
+             </motion.div>
+           )}
         </div>
       )
     },
-    // Slide 2: Topics
+    // Slide 2: Conversation Style (NEW)
+    {
+      bg: "bg-gradient-to-br from-emerald-900 to-teal-900",
+      content: (
+        <div className="flex flex-col items-center justify-center h-full text-center p-8">
+           <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">你的聊天风格</h3>
+           {messagingStyle ? (
+             <>
+               <div className="grid grid-cols-2 gap-4 max-w-lg mx-auto mb-8">
+                 <MetricCard icon="📏" label="平均字数" value={`${messagingStyle.avg_message_length_words.toFixed(0)} 字`} />
+                 <MetricCard icon="❓" label="提问率" value={`${messagingStyle.question_rate.toFixed(0)}%`} />
+                 <MetricCard icon="⚡" label="回复速度" value={messagingStyle.median_reply_latency_seconds ? `${(messagingStyle.median_reply_latency_seconds / 60).toFixed(1)} 分钟` : "N/A"} />
+                 <MetricCard icon="🔥" label="连发记录" value={`${messagingStyle.max_consecutive_messages} 条`} />
+               </div>
+               <motion.p 
+                 initial={{ opacity: 0, y: 20 }} 
+                 animate={{ opacity: 1, y: 0 }} 
+                 transition={{ delay: 0.5 }}
+                 className="text-2xl"
+               >
+                 你是一位 <span className="font-bold text-emerald-400 text-3xl">{getStyleLabel(messagingStyle)}</span>
+               </motion.p>
+             </>
+           ) : (
+             <p className="text-gray-400">加载中...</p>
+           )}
+        </div>
+      )
+    },
+    // Slide 3: Topics (Enhanced)
     {
       bg: "bg-gradient-to-br from-purple-900 to-black",
       content: (
         <div className="flex flex-col items-center justify-center h-full text-center p-8">
-           <h3 className="text-gray-400 text-lg mb-12 uppercase tracking-widest">你的话题足迹</h3>
-           <div className="space-y-6 w-full max-w-md">
+           <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">你的话题足迹</h3>
+           {loyalty && (
+             <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mb-6">
+               <p className="text-xl mb-4">
+                 你是 <span className="font-bold text-purple-400 text-2xl">{getLoyaltyLabel(loyalty.loyalty_score)}</span>
+               </p>
+               <p className="text-sm text-gray-400">
+                 {(loyalty.dominant_topic_ratio * 100).toFixed(0)}% 的消息集中在少数话题
+               </p>
+             </motion.div>
+           )}
+           <div className="space-y-4 w-full max-w-md">
              {stats.topTopics.map((t, idx) => (
                <motion.div 
                  key={t.topic_id}
@@ -130,11 +229,81 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                </motion.div>
              ))}
            </div>
-           <p className="mt-8 text-gray-500 text-sm">你一共参与了 {user.topic_participation_count} 个话题讨论</p>
+           <p className="mt-6 text-gray-500 text-sm">你一共参与了 {user.topic_participation_count} 个话题讨论</p>
         </div>
       )
     },
-    // Slide 3: Social
+    // Slide 4: Social DNA (NEW - Radar Chart)
+    {
+      bg: "bg-gradient-to-br from-indigo-900 via-purple-900 to-black",
+      content: (
+        <div className="flex flex-col items-center justify-center h-full text-center p-8">
+           <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">你的社交 DNA</h3>
+           {messagingStyle && centrality && persona && loyalty ? (
+             <>
+               <RadarChart 
+                 data={{
+                   "🌙 夜猫子": messagingStyle.chronotype_hour > 18 ? (messagingStyle.chronotype_hour - 18) / 6 : 0,
+                   "🔥 发起者": Math.min(persona.firestarter_topics_count / 10, 1),
+                   "💬 社交达人": Math.min(centrality.degree / 50, 1),
+                   "⚡ 回复者": messagingStyle.median_reply_latency_seconds ? Math.max(0, 1 - messagingStyle.median_reply_latency_seconds / 600) : 0.5,
+                   "🎯 专注度": loyalty.loyalty_score,
+                 }}
+                 size={280}
+               />
+               <motion.p 
+                 initial={{ opacity: 0 }} 
+                 animate={{ opacity: 1 }} 
+                 transition={{ delay: 0.5 }}
+                 className="mt-8 text-gray-400 text-sm max-w-md"
+               >
+                 你的独特社交特质组合
+               </motion.p>
+             </>
+           ) : (
+             <p className="text-gray-400">加载中...</p>
+           )}
+        </div>
+      )
+    },
+    // Slide 5: Greatest Hits (Enhanced with top quoted messages)
+    {
+      bg: "bg-gradient-to-br from-amber-900 to-orange-900",
+      content: (
+        <div className="flex flex-col items-center justify-center h-full text-center p-8">
+           <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">你的年度金句</h3>
+           {persona && persona.top_quoted_messages && persona.top_quoted_messages.length > 0 ? (
+             <div className="space-y-4 w-full max-w-lg">
+               {persona.top_quoted_messages.slice(0, 3).map((msg, idx) => (
+                 <motion.div
+                   key={idx}
+                   initial={{ x: -50, opacity: 0 }}
+                   animate={{ x: 0, opacity: 1 }}
+                   transition={{ delay: idx * 0.2 }}
+                 >
+                   <QuoteCard
+                     text={msg.text}
+                     author={user.nickname || String(user.user_id)}
+                     refs={msg.reference_count}
+                   />
+                 </motion.div>
+               ))}
+             </div>
+           ) : (
+             <p className="text-gray-400">暂无被引用的消息</p>
+           )}
+           <motion.p 
+             initial={{ opacity: 0 }} 
+             animate={{ opacity: 1 }} 
+             transition={{ delay: 0.6 }}
+             className="mt-8 text-yellow-400 text-sm"
+           >
+             ✨ 这些话让大家印象深刻
+           </motion.p>
+        </div>
+      )
+    },
+    // Slide 6: Your People
     {
       bg: "bg-gradient-to-t from-pink-900 to-slate-900",
       content: (
@@ -164,7 +333,85 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         </div>
       )
     },
-    // Slide 4: Award & Summary
+    // Slide 7: Achievements (NEW - Bingo Grid)
+    {
+      bg: "bg-gradient-to-br from-gray-900 via-slate-900 to-black",
+      content: (
+        <div className="flex flex-col items-center justify-center h-full text-center p-8">
+           <h3 className="text-yellow-500 text-lg mb-8 uppercase tracking-widest font-bold">成就解锁</h3>
+           {messagingStyle && persona ? (
+             <BingoGrid badges={[
+               {
+                 unlocked: messagingStyle.median_reply_latency_seconds !== null && messagingStyle.median_reply_latency_seconds < 60,
+                 icon: "⚡",
+                 text: "闪电侠"
+               },
+               {
+                 unlocked: persona.reviver_count > 0,
+                 icon: "🔮",
+                 text: "话题复燃者"
+               },
+               {
+                 unlocked: messagingStyle.chronotype_label === "Night Owl",
+                 icon: "🌙",
+                 text: "3AM 俱乐部"
+               },
+               {
+                 unlocked: persona.firestarter_topics_count >= 5,
+                 icon: "🔥",
+                 text: "话题发起者"
+               },
+               {
+                 unlocked: messagingStyle.max_consecutive_messages >= 5,
+                 icon: "💬",
+                 text: "连珠炮"
+               },
+               {
+                 unlocked: messagingStyle.avg_message_length_words > 30,
+                 icon: "📚",
+                 text: "长篇大论"
+               },
+               {
+                 unlocked: user.topic_participation_count >= 20,
+                 icon: "🎯",
+                 text: "话题达人"
+               },
+               {
+                 unlocked: messagingStyle.emoji_density > 0.5,
+                 icon: "😀",
+                 text: "表情包大师"
+               },
+               {
+                 unlocked: user.reply_received_count >= 100,
+                 icon: "⭐",
+                 text: "人气王"
+               },
+             ]} />
+           ) : (
+             <p className="text-gray-400">加载中...</p>
+           )}
+           <motion.p 
+             initial={{ opacity: 0 }} 
+             animate={{ opacity: 1 }} 
+             transition={{ delay: 1 }}
+             className="mt-8 text-gray-500 text-sm"
+           >
+             已解锁 {messagingStyle && persona ? [
+               messagingStyle.median_reply_latency_seconds !== null && messagingStyle.median_reply_latency_seconds < 60,
+               persona.reviver_count > 0,
+               messagingStyle.chronotype_label === "Night Owl",
+               persona.firestarter_topics_count >= 5,
+               messagingStyle.max_consecutive_messages >= 5,
+               messagingStyle.avg_message_length_words > 30,
+               user.topic_participation_count >= 20,
+               messagingStyle.emoji_density > 0.5,
+               user.reply_received_count >= 100,
+             ].filter(Boolean).length : 0} / 9
+           </motion.p>
+        </div>
+      )
+    },
+    // Slide 8: Award & Summary
     {
       bg: "bg-black",
       content: (

@@ -715,8 +715,9 @@ def merge_adjacent_segments(
     seg_vecs: np.ndarray,  # 注意：这时还没生成 segment embedding，需传入 utterance embedding 或 临时计算 centroid
     utts: List[Utterance],
     utt_vecs_mm: np.memmap,
-    sim_threshold: float = 0.75,
-    max_gap_seconds: float = 120.0,
+    sim_threshold: float = 0.80,
+    max_gap_seconds: float = 60.0,
+    max_utts: int = 150,
 ) -> List[Segment]:
     """
     Pass B: 相邻段回并（防碎片）。
@@ -765,7 +766,11 @@ def merge_adjacent_segments(
         jaccard = inter / union if union > 0 else 0
         participants_ok = (jaccard >= 0.3) or (u2.issubset(u1)) or (u1.issubset(u2))
 
-        if time_ok and sim_ok and participants_ok:
+        # 4. 尺寸检查：防止创建巨型段落
+        would_be_size = len(cur.utter_idx) + len(nxt.utter_idx)
+        size_ok = would_be_size <= max_utts
+
+        if time_ok and sim_ok and participants_ok and size_ok:
             # Merge nxt into cur
             cur.end_ts = nxt.end_ts
             cur.utter_idx.extend(nxt.utter_idx)
@@ -1347,6 +1352,256 @@ def refine_mixed_topics(
     return out
 
 
+def recluster_large_noise(
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    min_messages: int = 50,
+    min_cluster_size: int = 3,
+    dbscan_eps: float = 0.15,
+    use_umap: bool = True,
+) -> np.ndarray:
+    """
+    Second-pass clustering to rescue large noise segments.
+    
+    Targets segments with ≥min_messages that failed to cluster in the first pass,
+    and attempts to cluster them separately with more aggressive parameters.
+    
+    This addresses the issue where long multi-threaded conversations (e.g., evening
+    chats with topic drift) fail to cluster despite being substantial conversations.
+    """
+    out = labels.copy()
+    
+    # Find noise segments with enough messages
+    noise_indices = [i for i, seg in enumerate(segs) if labels[i] == -1 and seg.msg_count >= min_messages]
+    
+    if len(noise_indices) < 3:
+        return out  # Not enough to cluster
+    
+    total_msgs = sum(segs[i].msg_count for i in noise_indices)
+    print(f"[recluster-noise] Found {len(noise_indices)} large noise segments (≥{min_messages} msgs, {total_msgs} messages total)")
+    
+    # Extract vectors
+    noise_vecs = seg_vecs[noise_indices].astype(np.float32)
+    
+    # Cluster with more aggressive parameters
+    new_labels = cluster_segments(
+        noise_vecs,
+        min_cluster_size=min_cluster_size,
+        dbscan_eps=dbscan_eps,
+        min_samples=1,
+        use_umap=use_umap  and len(noise_vecs) >= 8,
+        umap_neighbors=min(8, len(noise_vecs) - 1),
+        umap_components=min(5, len(noise_vecs) - 1),
+    )
+    
+    # Count new topics
+    new_topic_labels = sorted(set(new_labels.tolist()) - {-1})
+    n_rescued = int(np.sum(new_labels != -1))
+    rescued_msgs = sum(segs[noise_indices[i]].msg_count for i in range(len(noise_indices)) if new_labels[i] != -1)
+    
+    if len(new_topic_labels) == 0:
+        print("[recluster-noise] No new topics found")
+        return out
+    
+    # Assign new topic IDs
+    max_existing_topic = max(labels.tolist())
+    next_tid = max_existing_topic + 1
+    
+    label_map = {}
+    for local_label in new_topic_labels:
+        label_map[local_label] = next_tid
+        next_tid += 1
+    
+    # Update labels
+    for i, local_label in enumerate(new_labels):
+        if local_label != -1:
+            out[noise_indices[i]] = label_map[local_label]
+    
+    print(f"[recluster-noise] Rescued {n_rescued}/{len(noise_indices)} segments ({rescued_msgs}/{total_msgs} messages) into {len(new_topic_labels)} new topics")
+    
+    return out
+
+
+def refine_large_heterogeneous_topics(
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    time_weight: float = 0.10,
+    min_segments_for_check: int = 12,
+    max_segment_size_threshold: int = 100,
+    size_variance_threshold: float = 2.5,
+    min_cluster_size: int = 3,
+    min_samples: int = 2,
+) -> np.ndarray:
+    """
+    检测并拆分具有以下特征的"异质性大型topic"：
+    1. 段落数量较多（>=min_segments_for_check）
+    2. 包含超大段落（某个段落消息数 > max_segment_size_threshold）
+    3. 段落大小方差很大（标准差/均值 > size_variance_threshold）
+    
+    这种topic通常是：一个具体事件的大段落 + 多个无关的小段落混在一起。
+    """
+    out = labels.copy()
+    topic_ids = sorted([t for t in set(out.tolist()) if t != -1])
+    if not topic_ids:
+        return out
+    
+    next_tid = int(max(topic_ids)) + 1
+    
+    for tid in topic_ids:
+        idx = np.where(out == tid)[0]
+        if len(idx) < min_segments_for_check:
+            continue
+        
+        # 计算段落大小统计
+        seg_sizes = [segs[i].msg_count for i in idx]
+        max_size = max(seg_sizes)
+        mean_size = np.mean(seg_sizes)
+        std_size = np.std(seg_sizes)
+        cv = std_size / mean_size if mean_size > 0 else 0  # coefficient of variation
+        
+        # 触发条件：有超大段落 且 大小方差很大
+        if max_size < max_segment_size_threshold or cv < size_variance_threshold:
+            continue
+        
+        print(f"[refine-hetero] topic {tid} has {len(idx)} segs, max_size={max_size}, CV={cv:.2f} -> attempting split")
+        
+        # 使用更激进的参数重新聚类
+        sub_segs = [segs[i] for i in idx.tolist()]
+        X = seg_vecs[idx]
+        X = augment_seg_vecs_with_time(X, sub_segs, time_weight=time_weight)
+        
+        sub_labels = cluster_segments(
+            X,
+            min_cluster_size=min_cluster_size,
+            min_samples=min_samples,
+            use_umap=True,  # 使用UMAP以便更好地发现结构
+        )
+        
+        uniq = sorted([t for t in set(sub_labels.tolist()) if t != -1])
+        if len(uniq) <= 1:
+            print(f"[refine-hetero] topic {tid} could not be split further")
+            continue
+        
+        # 映射局部label到全局topic id
+        counts = {lt: int(np.sum(sub_labels == lt)) for lt in uniq}
+        keep_lt = max(uniq, key=lambda lt: counts.get(lt, 0))
+        
+        local_to_global = {keep_lt: tid}
+        for lt in uniq:
+            if lt == keep_lt:
+                continue
+            local_to_global[lt] = next_tid
+            next_tid += 1
+        
+        # 应用拆分
+        for pos, lt in enumerate(sub_labels.tolist()):
+            if lt == -1:
+                continue
+            out[idx[pos]] = local_to_global[int(lt)]
+        
+        print(f"[refine-hetero] topic {tid} -> split into {len(uniq)} subtopics")
+    
+    return out
+
+
+def assign_noise_with_context(
+    seg_vecs: np.ndarray,
+    labels: np.ndarray,
+    segs: List[Segment],
+    min_utts_for_cluster: int = 3,
+    base_threshold: float = 0.30,
+    temporal_bonus: float = 0.05,
+    participant_bonus: float = 0.05,
+    temporal_window_hours: float = 1.0,
+    min_participant_overlap: float = 0.5,
+) -> np.ndarray:
+    """
+    第二轮噪声分配：使用上下文信息（时间接近度、参与者重叠）降低阈值。
+    
+    对于仍在-1的短段落，如果满足以下条件之一，可以用更低阈值分配：
+    1. 时间上非常接近某个topic的某些段落（<1小时）
+    2. 参与者高度重叠（>50%相同参与者）
+    """
+    out = labels.copy()
+    noise_idx = np.where(out == -1)[0]
+    
+    if len(noise_idx) == 0:
+        return out
+    
+    # 只处理短段落（utterance数量少的）
+    noise_idx = [i for i in noise_idx if len(segs[i].utter_idx) < min_utts_for_cluster]
+    
+    if len(noise_idx) == 0:
+        return out
+    
+    # 为每个topic计算centroid
+    topic_ids = sorted([t for t in set(out.tolist()) if t != -1])
+    if not topic_ids:
+        return out
+    
+    centroids = {}
+    topic_segments = {}
+    for tid in topic_ids:
+        idx = np.where(out == tid)[0]
+        centroids[tid] = seg_vecs[idx].mean(axis=0)
+        centroids[tid] = centroids[tid] / max(np.linalg.norm(centroids[tid]), 1e-12)
+        topic_segments[tid] = [segs[i] for i in idx]
+    
+    assigned_count = 0
+    
+    for i in noise_idx:
+        seg = segs[i]
+        vec = seg_vecs[i]
+        vec_norm = vec / max(np.linalg.norm(vec), 1e-12)
+        
+        # 计算与各topic的相似度
+        sims = {}
+        for tid in topic_ids:
+            base_sim = float(np.dot(vec_norm, centroids[tid]))
+            
+            # 检查时间接近度
+            temporal_match = False
+            for topic_seg in topic_segments[tid]:
+                time_diff_hours = abs((seg.start_ts - topic_seg.start_ts).total_seconds()) / 3600.0
+                if time_diff_hours < temporal_window_hours:
+                    temporal_match = True
+                    break
+            
+            # 检查参与者重叠
+            seg_participants = set(seg.participants)
+            topic_participants = set()
+            for topic_seg in topic_segments[tid]:
+                topic_participants.update(topic_seg.participants)
+            
+            overlap = len(seg_participants & topic_participants) / len(seg_participants) if seg_participants else 0
+            participant_match = overlap >= min_participant_overlap
+            
+            # 根据上下文调整阈值
+            adjusted_threshold = base_threshold
+            if temporal_match:
+                adjusted_threshold -= temporal_bonus
+            if participant_match:
+                adjusted_threshold -= participant_bonus
+            
+            if base_sim >= adjusted_threshold:
+                sims[tid] = base_sim
+        
+        if not sims:
+            continue
+        
+        # 分配给最相似的topic
+        best_tid = max(sims, key=sims.get)
+        out[i] = best_tid
+        assigned_count += 1
+    
+    if assigned_count > 0:
+        print(f"[assign-context] assigned {assigned_count} more noise segments using contextual information")
+    
+    return out
+
+
 # ----------------------------
 # Topic merging with rerank (optional)
 # ----------------------------
@@ -1434,7 +1689,7 @@ def merge_topics_with_rerank(
     # We use "dispersion" = mean distance = 1 - mean_similarity
     topic_dispersion = np.zeros(k, dtype=np.float32)
     for i, tid in enumerate(labels.tolist()):
-        if tid == -1: continue
+        if tid == -1: continue  # noqa: E701
         j = topic_index[tid]
         sim = float(np.dot(seg_vecs[i], topic_centroids[j]))
         topic_dispersion[j] += (1.0 - sim)
@@ -1801,8 +2056,9 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument("--sim-threshold", type=float, default=0.45)
     ap.add_argument("--min-utts-per-seg", type=int, default=4)
     ap.add_argument("--min-seconds-before_split", type=int, default=0)
-    ap.add_argument("--pass-b-merge-gap", type=float, default=120.0, help="Pass B合并最大时间间隔")
-    ap.add_argument("--pass-b-merge-sim", type=float, default=0.75, help="Pass B合并最小相似度")
+    ap.add_argument("--pass-b-merge-gap", type=float, default=60.0, help="Pass B合并最大时间间隔（降至60秒防止过度合并）")
+    ap.add_argument("--pass-b-merge-sim", type=float, default=0.80, help="Pass B合并最小相似度（提高到0.80防止飘移）")
+    ap.add_argument("--pass-b-max-utts", type=int, default=150, help="Pass B合并后段落最大utterance数量限制")
 
     # segment embedding cache
     ap.add_argument("--seg-embed-max-chars", type=int, default=1200)
@@ -1819,7 +2075,7 @@ def main(argv: Optional[List[str]] = None):
     )
 
     # clustering
-    ap.add_argument("--min-cluster-size", type=int, default=8, help="允许更小的话题簇")
+    ap.add_argument("--min-cluster-size", type=int, default=3, help="允许更小的话题簇（降至3以捕获更多细粒度主题）")
     ap.add_argument("--dbscan-eps", type=float, default=0.18)
     ap.add_argument("--dbscan-min-samples", type=int, default=8)
     ap.add_argument("--umap-neighbors", type=int, default=20)
@@ -1860,14 +2116,14 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument(
         "--assign-short-threshold",
         type=float,
-        default=0.40,
-        help="更积极分配噪声到最近topic",
+        default=0.35,
+        help="更积极分配噪声到最近topic（降低到0.35大幅减少噪声）",
     )
     ap.add_argument(
         "--assign-short-margin",
         type=float,
-        default=0.05,
-        help="分配噪声时的边际差阈值(top1-top2)",
+        default=0.08,
+        help="分配噪声时的边际差阈值(top1-top2)（提高margin确保置信度）",
     )
 
     # refine mixed topics (二次拆分混杂topic)
@@ -1881,18 +2137,90 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument(
         "--refine-coherence",
         type=float,
-        default=0.70,
-        help="topic平均cos到centroid低于该值才尝试二次拆分",
+        default=0.72,
+        help="topic平均cos到centroid低于该值才尝试二次拆分（提高到0.72更积极拆分混杂topic）",
     )
     ap.add_argument(
         "--refine-min-cluster-size",
         type=int,
-        default=6,
-        help="二次拆分时的min_cluster_size",
+        default=3,
+        help="二次拆分时的min_cluster_size（降至3允许更小的子主题）",
     )
     ap.add_argument(
         "--refine-min-samples", type=int, default=2, help="二次拆分时的min_samples"
     )
+    
+    # heterogeneous topic refinement (size-variance based)
+    ap.add_argument(
+        "--hetero-min-segments",
+        type=int,
+        default=5,  # Lower to catch smaller heterogeneous topics like Topic 55
+        help="异质性检测的最小段落数阈值",
+    )
+    ap.add_argument(
+        "--hetero-max-seg-size",
+        type=int,
+        default=80,  # Lower to catch moderately large segments
+        help="触发异质性检测的最大段落消息数阈值",
+    )
+    ap.add_argument(
+        "--hetero-size-variance",
+        type=float,
+        default=2.0,  # Lower to catch more heterogeneous topics
+        help="异质性检测的大小方差阈值（变异系数）",
+    )
+    
+    # Noise re-clustering (second pass)
+    ap.add_argument(
+        "--recluster-noise",
+        action="store_true",
+        help="启用二次聚类以挽救大型噪声段落（推荐）",
+    )
+    ap.add_argument(
+        "--recluster-min-messages",
+        type=int,
+        default=50,
+        help="二次聚类的最小消息数阈值（默认50）",
+    )
+    ap.add_argument(
+        "--recluster-min-cluster-size",
+        type=int,
+        default=3,
+        help="二次聚类的最小簇大小（默认3）",
+    )
+    
+    # contextual noise assignment
+    ap.add_argument(
+        "--context-assign-threshold",
+        type=float,
+        default=0.25,
+        help="上下文噪声分配的基础相似度阈值（降低到0.25更激进分配）",
+    )
+    ap.add_argument(
+        "--context-temporal-bonus",
+        type=float,
+        default=0.08,
+        help="时间接近时的阈值降低量（提高到0.08增强时间权重）",
+    )
+    ap.add_argument(
+        "--context-participant-bonus",
+        type=float,
+        default=0.08,
+        help="参与者重叠时的阈值降低量（提高到0.08增强参与者权重）",
+    )
+    ap.add_argument(
+        "--context-temporal-window",
+        type=float,
+        default=1.0,
+        help="时间接近窗口（小时）",
+    )
+    ap.add_argument(
+        "--context-min-participant-overlap",
+        type=float,
+        default=0.5,
+        help="参与者重叠的最小比例",
+    )
+    
     ap.add_argument(
         "--refine-time-weight",
         type=float,
@@ -1976,7 +2304,7 @@ def main(argv: Optional[List[str]] = None):
     print(f"[4] utterance vectors memmap: {mm_path} shape={utt_vecs_mm.shape}")
 
     # 2) Segmentation (Pass A + Pass B)
-    print(f"[5] Segmenting (Pass A: aggressive split)...")
+    print("[5] Segmenting (Pass A: aggressive split)...")
     segs_a = build_segments(
         utts,
         utt_vecs_mm,
@@ -1995,6 +2323,7 @@ def main(argv: Optional[List[str]] = None):
         utt_vecs_mm,
         sim_threshold=args.pass_b_merge_sim,
         max_gap_seconds=args.pass_b_merge_gap,
+        max_utts=args.pass_b_max_utts,
     )
     print(f"    Pass B result: {len(segs)} segments.")
 
@@ -2080,6 +2409,20 @@ def main(argv: Optional[List[str]] = None):
         assign_threshold=args.assign_short_threshold,
         assign_margin=args.assign_short_margin,
     )
+    
+    # 5.5) second-pass noise assignment with contextual information
+    labels = assign_noise_with_context(
+        seg_vecs=seg_vecs,
+        labels=labels,
+        segs=segs,
+        min_utts_for_cluster=args.min_seg_utts_for_cluster,
+        base_threshold=args.context_assign_threshold,
+        temporal_bonus=args.context_temporal_bonus,
+        participant_bonus=args.context_participant_bonus,
+        temporal_window_hours=args.context_temporal_window,
+        min_participant_overlap=args.context_min_participant_overlap,
+    )
+    
     # 保持低信息段为噪声
     labels[low_info_mask] = -1
 
@@ -2140,6 +2483,36 @@ def main(argv: Optional[List[str]] = None):
         print(
             f"[8.5] topics after refine (excluding -1): {len(set([t for t in labels.tolist() if t != -1]))}"
         )
+        
+        # 8.6) refine large heterogeneous topics (size-variance based)
+        labels = refine_large_heterogeneous_topics(
+            seg_vecs=seg_vecs,
+            labels=labels,
+            segs=segs,
+            time_weight=args.refine_time_weight,
+            min_segments_for_check=args.hetero_min_segments,
+            max_segment_size_threshold=args.hetero_max_seg_size,
+            size_variance_threshold=args.hetero_size_variance,
+            min_cluster_size=args.refine_min_cluster_size,
+            min_samples=args.refine_min_samples,
+        )
+        print(
+            f"[8.6] topics after hetero-refine (excluding -1): {len(set([t for t in labels.tolist() if t != -1]))}"
+        )
+        
+        # 8.7) second-pass clustering for large noise segments
+        if args.recluster_noise:
+            labels = recluster_large_noise(
+                seg_vecs=seg_vecs,
+                labels=labels,
+                segs=segs,
+                min_messages=args.recluster_min_messages,
+                min_cluster_size=args.recluster_min_cluster_size,
+                use_umap=not args.no_umap,
+            )
+            print(
+                f"[8.7] topics after noise-recluster (excluding -1): {len(set([t for t in labels.tolist() if t != -1]))}"
+            )
 
     # 9) topic labeling (默认启用)
     topic_labels = None

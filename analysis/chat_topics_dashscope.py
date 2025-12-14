@@ -24,8 +24,11 @@ import re
 import json
 import time
 import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
+from threading import Lock
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -287,13 +290,100 @@ def build_utterances(
 
 
 # ----------------------------
+# Rate limiter for API calls
+# ----------------------------
+class RateLimiter:
+    """
+    Rate limiter that respects RPM (requests per minute) and TPM (tokens per minute) limits.
+    Uses a sliding window approach to track usage.
+    """
+    def __init__(self, rpm: int = 1800, tpm: int = 1200000, window_seconds: int = 60):
+        self.rpm = rpm
+        self.tpm = tpm
+        self.window_seconds = window_seconds
+        self.request_times = deque()  # timestamps of requests
+        self.token_times = deque()  # (timestamp, tokens) pairs
+        self.lock = Lock()
+    
+    def _clean_old_entries(self):
+        """Remove entries outside the time window."""
+        now = time.time()
+        cutoff = now - self.window_seconds
+        
+        # Clean request times
+        while self.request_times and self.request_times[0] < cutoff:
+            self.request_times.popleft()
+        
+        # Clean token times
+        while self.token_times and self.token_times[0][0] < cutoff:
+            self.token_times.popleft()
+    
+    def _estimate_tokens(self, texts: List[str]) -> int:
+        """
+        Estimate token count from texts.
+        Conservative estimate: ~1 token per 3-4 characters for Chinese/English mixed text.
+        """
+        total_chars = sum(len(t) for t in texts)
+        # Use conservative estimate: 1 token per 3 chars
+        return max(1, total_chars // 3)
+    
+    def wait_if_needed(self, texts: List[str]):
+        """
+        Wait if necessary to respect rate limits.
+        Should be called before making an API request.
+        """
+        with self.lock:
+            self._clean_old_entries()
+            
+            # Estimate tokens for this request
+            estimated_tokens = self._estimate_tokens(texts)
+            
+            # Check if we need to wait for RPM limit
+            if len(self.request_times) >= self.rpm:
+                # Need to wait until oldest request falls out of window
+                oldest_request = self.request_times[0]
+                wait_time = self.window_seconds - (time.time() - oldest_request)
+                if wait_time > 0:
+                    time.sleep(wait_time)
+                    self._clean_old_entries()
+            
+            # Check if we need to wait for TPM limit
+            current_tokens = sum(tokens for _, tokens in self.token_times)
+            if current_tokens + estimated_tokens > self.tpm:
+                # Need to wait until enough tokens are freed
+                while current_tokens + estimated_tokens > self.tpm:
+                    if not self.token_times:
+                        break
+                    oldest_token_time, oldest_tokens = self.token_times[0]
+                    wait_time = self.window_seconds - (time.time() - oldest_token_time)
+                    if wait_time > 0:
+                        time.sleep(wait_time)
+                        self._clean_old_entries()
+                        current_tokens = sum(tokens for _, tokens in self.token_times)
+                    else:
+                        break
+            
+            # Record this request
+            now = time.time()
+            self.request_times.append(now)
+            self.token_times.append((now, estimated_tokens))
+
+
+# ----------------------------
 # DashScope HTTP helpers
 # ----------------------------
 class DashScopeClient:
-    def __init__(self, api_key: str, timeout: int = 120, max_retries: int = 8):
+    def __init__(
+        self, 
+        api_key: str, 
+        timeout: int = 120, 
+        max_retries: int = 8,
+        rate_limiter: Optional[RateLimiter] = None
+    ):
         self.api_key = api_key
         self.timeout = timeout
         self.max_retries = max_retries
+        self.rate_limiter = rate_limiter
 
     def _post_json(self, url: str, payload: dict) -> dict:
         headers = {
@@ -327,12 +417,16 @@ class DashScopeClient:
     ) -> np.ndarray:
         """
         DashScope services embedding 接口：input.texts
-        注意：该接口对“列表输入”通常要求单次 <= 10 条（建议 batch <= 10）
+        注意：该接口对"列表输入"通常要求单次 <= 10 条（建议 batch <= 10）
         """
         if not texts:
             raise ValueError("embed(): texts is empty")
 
         texts = [safe_text(t) for t in texts]
+
+        # Apply rate limiting if configured
+        if self.rate_limiter:
+            self.rate_limiter.wait_if_needed(texts)
 
         payload = {
             "model": model,
@@ -439,9 +533,11 @@ def embed_utterances_to_memmap(
     batch_size: int = 10,
     max_chars_per_text: int = 1200,
     dtype: str = "float16",
+    max_workers: int = 30,
 ) -> np.memmap:
     """
     Writes (N, dimension) to out_path as memmap. If file exists and size matches, reuse.
+    Uses concurrent processing to maximize throughput while respecting rate limits.
     """
     batch_size = min(int(batch_size), 10)  # 强制 <= 10，避免服务端拒绝
     n = len(utts)
@@ -452,19 +548,43 @@ def embed_utterances_to_memmap(
         return np.memmap(out_path, mode="r+", dtype=dt, shape=(n, dimension))
 
     vecs = np.memmap(out_path, mode="w+", dtype=dt, shape=(n, dimension))
-
+    
+    # Prepare batch indices
+    batch_indices = []
     for start in range(0, n, batch_size):
         end = min(n, start + batch_size)
+        batch_indices.append((start, end))
+    
+    total_batches = len(batch_indices)
+    completed = 0
+    lock = Lock()
+    
+    def process_batch(start_end):
+        start, end = start_end
         texts = [
             safe_text(utts[i].text[:max_chars_per_text]) for i in range(start, end)
         ]
         emb = client.embed(
             texts=texts, model=model, dimension=dimension
         )  # float32 normalized
-        vecs[start:end, :] = emb.astype(dt, copy=False)
-        vecs.flush()
-        if (start // batch_size) % 20 == 0:
-            print(f"[embed-utt] {end}/{n}")
+        with lock:
+            vecs[start:end, :] = emb.astype(dt, copy=False)
+            vecs.flush()
+            nonlocal completed
+            completed += 1
+            if completed % 20 == 0 or completed == total_batches:
+                print(f"[embed-utt] {completed}/{total_batches} batches ({end if completed == total_batches else '...'}/{n} items)")
+        return start, end
+    
+    # Process batches concurrently
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(process_batch, bi) for bi in batch_indices]
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                print(f"Error processing batch: {e}")
+                raise
 
     return vecs
 
@@ -864,9 +984,11 @@ def embed_segments(
     batch_size: int = 10,
     max_chars: int = 1200,
     force_recompute: bool = False,
+    max_workers: int = 30,
 ) -> np.ndarray:
     """
     计算每个 segment 的 embedding，并缓存到 .npy，避免重复花钱/花时间。
+    Uses concurrent processing to maximize throughput while respecting rate limits.
     """
     batch_size = min(int(batch_size), 10)
 
@@ -882,14 +1004,43 @@ def embed_segments(
         build_segment_text(utts, s.utter_idx, max_chars=max_chars) for s in segs
     ]
 
-    vecs: List[np.ndarray] = []
+    # Prepare batch indices
+    batch_indices = []
     for start in range(0, len(seg_texts), batch_size):
         end = min(len(seg_texts), start + batch_size)
+        batch_indices.append((start, end))
+    
+    total_batches = len(batch_indices)
+    vecs_dict = {}  # Store results by batch index
+    completed = 0
+    lock = Lock()
+    
+    def process_batch(start_end):
+        start, end = start_end
         chunk = seg_texts[start:end]
         emb = client.embed(chunk, model=model, dimension=dimension)
-        vecs.append(emb)
-        if (start // batch_size) % 20 == 0:
-            print(f"[embed-seg] {end}/{len(seg_texts)}")
+        with lock:
+            vecs_dict[start] = emb
+            nonlocal completed
+            completed += 1
+            if completed % 20 == 0 or completed == total_batches:
+                print(f"[embed-seg] {completed}/{total_batches} batches ({end if completed == total_batches else '...'}/{len(seg_texts)} items)")
+        return start, end
+    
+    # Process batches concurrently
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(process_batch, bi) for bi in batch_indices]
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as e:
+                print(f"Error processing batch: {e}")
+                raise
+    
+    # Reconstruct vectors in order
+    vecs: List[np.ndarray] = []
+    for start, _ in batch_indices:
+        vecs.append(vecs_dict[start])
 
     out = np.vstack(vecs).astype(np.float32)
     out = l2_normalize(out)
@@ -1804,7 +1955,9 @@ def main(argv: Optional[List[str]] = None):
     utts = build_utterances(messages, seq_to_text, merge_seconds=args.merge_seconds)
     print(f"[3] utterances={len(utts)}")
 
-    client = DashScopeClient(api_key=args.api_key)
+    # Create rate limiter: RPM=1800, TPM=1.2M
+    rate_limiter = RateLimiter(rpm=1800, tpm=1200000, window_seconds=60)
+    client = DashScopeClient(api_key=args.api_key, rate_limiter=rate_limiter)
 
     # 1) utterances embedding -> memmap
     mm_path = os.path.join(

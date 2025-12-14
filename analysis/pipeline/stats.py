@@ -58,17 +58,15 @@ def enrich_topics(
         top_speaker = speaker_counts.most_common(1)[0][0] if speaker_counts else None
 
         # intensity
-        start_ts = parse_ts(stats["start_ts"])
-        end_ts = parse_ts(stats["end_ts"])
-        
         # FIX: Calculate duration as sum of segments, not total span
         total_seconds = 0
         for s in segs:
             s_start = parse_ts(s.get("start_ts", ""))
             s_end = parse_ts(s.get("end_ts", ""))
             seg_dur = (s_end - s_start).total_seconds()
-            total_seconds += max(60.0, seg_dur)  # At least 1 min per segment
+            total_seconds += seg_dur  # Sum actual segment durations
             
+        # Apply minimum to total duration, not per-segment
         duration_minutes = max(1, total_seconds / 60)
         intensity = len(msgs) / duration_minutes
 
@@ -443,18 +441,16 @@ def compute_topic_metrics_extra(
         segs = topic_segments.get(topic_id, [])
 
         # duration_hours
-        start_ts = parse_ts(stats["start_ts"])
-        end_ts = parse_ts(stats["end_ts"])
-        
         # FIX: Calculate duration as sum of segments
         total_seconds = 0
         for s in segs:
             s_start = parse_ts(s.get("start_ts", ""))
             s_end = parse_ts(s.get("end_ts", ""))
             seg_dur = (s_end - s_start).total_seconds()
-            total_seconds += max(60.0, seg_dur)
+            total_seconds += seg_dur  # Sum actual segment durations
             
-        duration_hours = total_seconds / 3600.0
+        # Apply minimum to total duration, not per-segment
+        duration_hours = max(0, total_seconds) / 3600.0
 
         # revival_count: count gaps between segments > revival_gap_hours
         revival_count = 0

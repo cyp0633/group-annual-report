@@ -482,10 +482,15 @@ def build_segments(
     utt_vecs_mm: np.memmap,
     hard_gap_seconds: int = 8 * 60,
     sim_threshold: float = 0.45,
-    min_utts_per_segment: int = 8,
-    min_seconds_before_split: int = 60,
+    min_utts_per_segment: int = 4,
+    min_seconds_before_split: int = 0,
     max_preview_chars: int = 220,
 ) -> List[Segment]:
+    """
+    Pass A: 激进切分。
+    利用 min_seconds_before_split=0 和 并发检测，尽可能把不同话题切开。
+    后续会有 Pass B (merge_adjacent_segments) 把切碎的同一话题拼回来。
+    """
     n = len(utts)
     assert n == utt_vecs_mm.shape[0]
 
@@ -547,6 +552,22 @@ def build_segments(
             and (gap >= 5)
         )
 
+        # [新增步骤2] 并发检测：如果最近6条里说话人 >= 3，且相似度低 -> 降低切分门槛
+        # 这里简化处理：如果是“高并发混合区”，我们允许更容易切分
+        if (not hard_split) and (not soft_split) and (seg_len >= 4):
+            # 检查最近窗口的并发度
+            window_size = 6
+            start_chk = max(0, len(cur_idx) - window_size)
+            recent_idx = cur_idx[start_chk:]
+            recent_senders = set(utts[k].sender_qq for k in recent_idx)
+            if len(recent_senders) >= 3:
+                # 并发高，稍微放宽切分条件
+                # 例如：如果 sim < (threshold + 0.10) 且 seg_len >= 4 即可切
+                # 这里的逻辑是：本来 0.45 才切，现在 0.55 就切，因为人多嘴杂容易串台
+                relaxed_threshold = sim_threshold + 0.10
+                if sim < relaxed_threshold and gap >= 2:
+                    soft_split = True
+
         if hard_split or soft_split:
             flush()
             cur_idx = [i]
@@ -567,6 +588,87 @@ def build_segments(
 
     flush()
     return segs
+
+
+def merge_adjacent_segments(
+    segs: List[Segment],
+    seg_vecs: np.ndarray,  # 注意：这时还没生成 segment embedding，需传入 utterance embedding 或 临时计算 centroid
+    utts: List[Utterance],
+    utt_vecs_mm: np.memmap,
+    sim_threshold: float = 0.75,
+    max_gap_seconds: float = 120.0,
+) -> List[Segment]:
+    """
+    Pass B: 相邻段回并（防碎片）。
+    """
+    if not segs:
+        return []
+
+    # 预计算每个 segment 的 centroid (基于 utt_vecs)
+    # 这样做比重新跑一遍 dashscope embedding 便宜且快，且足以用于相邻合并
+    seg_centroids = []
+    for s in segs:
+        # s.utter_idx
+        vs = utt_vecs_mm[s.utter_idx]
+        if len(vs) == 0:
+            c = np.zeros(utt_vecs_mm.shape[1], dtype=np.float32)
+        else:
+            c = np.mean(vs, axis=0)
+            c = c / max(np.linalg.norm(c), 1e-12)
+        seg_centroids.append(c)
+
+    merged: List[Segment] = []
+    if not segs:
+        return []
+
+    cur = segs[0]
+    cur_centroid = seg_centroids[0]
+
+    for i in range(1, len(segs)):
+        nxt = segs[i]
+        nxt_centroid = seg_centroids[i]
+
+        gap = (nxt.start_ts - cur.end_ts).total_seconds()
+        
+        # 1. 时间检查
+        time_ok = gap <= max_gap_seconds
+
+        # 2. 相似度检查
+        sim = float(np.dot(cur_centroid, nxt_centroid))
+        sim_ok = sim >= sim_threshold
+
+        # 3. 说话人重叠检查 (Jaccard >= 0.3 或子集关系)
+        u1 = set(cur.participants)
+        u2 = set(nxt.participants)
+        inter = len(u1 & u2)
+        union = len(u1 | u2)
+        jaccard = inter / union if union > 0 else 0
+        participants_ok = (jaccard >= 0.3) or (u2.issubset(u1)) or (u1.issubset(u2))
+
+        if time_ok and sim_ok and participants_ok:
+            # Merge nxt into cur
+            cur.end_ts = nxt.end_ts
+            cur.utter_idx.extend(nxt.utter_idx)
+            cur.msg_count += nxt.msg_count
+            cur.participants = sorted(list(u1 | u2))
+            
+            # Update text preview (optional, simple append or re-gen)
+            # Re-calculate centroid for accumulating sequential merges
+            k1 = len(cur.utter_idx) - len(nxt.utter_idx)
+            k2 = len(nxt.utter_idx)
+            # Weighted average
+            new_c = (cur_centroid * k1 + nxt_centroid * k2) / (k1 + k2)
+            cur_centroid = new_c / max(np.linalg.norm(new_c), 1e-12)
+            
+            # Update preview if needed? 暂不更新 preview，最后 unify 即可，或者简单拼接
+            # cur.text_preview = ... (keep old preview for now)
+        else:
+            merged.append(cur)
+            cur = nxt
+            cur_centroid = nxt_centroid
+
+    merged.append(cur)
+    return merged
 
 
 # ----------------------------
@@ -949,6 +1051,7 @@ def assign_short_segments(
     segs: List[Segment],
     min_utts_for_cluster: int = 3,
     assign_threshold: float = 0.55,
+    assign_margin: float = 0.05,
 ) -> np.ndarray:
     """
     短段（utterance_count < min_utts_for_cluster）不参与聚类；
@@ -987,6 +1090,17 @@ def assign_short_segments(
         sims = C @ v
         j = int(np.argmax(sims))
         if float(sims[j]) >= assign_threshold:
+            # 增加 margin 检查
+            if len(sims) > 1:
+                # 找第二大
+                # sims includes all topics, we need top2
+                # sims is (K,), verify shape
+                partitioned = np.partition(sims, -2)
+                top2_score = partitioned[-2]
+                if (float(sims[j]) - float(top2_score)) < 0.05:
+                    # 边际差太小，不够自信，视为噪声
+                    labels[i] = -1
+                    continue
             labels[i] = int(topic_ids[j])
         else:
             labels[i] = -1
@@ -1140,6 +1254,8 @@ def merge_topics_with_rerank(
     candidate_cos: float = 0.78,
     topk_candidates: int = 30,
     merge_score_threshold: float = 0.90,
+    coherence_loss_threshold: float = 0.02,
+    max_gap_days: float = 7.0,
 ) -> Tuple[np.ndarray, Dict[int, int]]:
     topics = sorted([t for t in set(labels.tolist()) if t != -1])
     if not topics:
@@ -1161,6 +1277,20 @@ def merge_topics_with_rerank(
         if topic_counts[j] > 0:
             topic_centroids[j] /= float(topic_counts[j])
             topic_centroids[j] /= max(np.linalg.norm(topic_centroids[j]), 1e-12)
+
+    # Pre-calculate internal coherence (mean cos distance to centroid) for each topic
+    # radius[j] = mean( 1 - dot(v, c_j) ) or just use mean similarity
+    # We use "dispersion" = mean distance = 1 - mean_similarity
+    topic_dispersion = np.zeros(k, dtype=np.float32)
+    for i, tid in enumerate(labels.tolist()):
+        if tid == -1: continue
+        j = topic_index[tid]
+        sim = float(np.dot(seg_vecs[i], topic_centroids[j]))
+        topic_dispersion[j] += (1.0 - sim)
+    
+    for j in range(k):
+        if topic_counts[j] > 0:
+            topic_dispersion[j] /= topic_counts[j]
 
     sigs = build_topic_signatures(segs, labels)
 
@@ -1195,6 +1325,66 @@ def merge_topics_with_rerank(
         for di, score in rr:
             if score >= merge_score_threshold:
                 other_j = docs_idx_map[di]
+                
+                # [Hard Constraint] 合合并后离散度不显著变差
+                # 模拟合并后的 centroid
+                n_a = topic_counts[j]
+                n_b = topic_counts[other_j]
+                c_a = topic_centroids[j]
+                c_b = topic_centroids[other_j]
+                
+                # new_centroid unnormalized
+                c_new_raw = (c_a * n_a + c_b * n_b)
+                c_new = c_new_raw / max(np.linalg.norm(c_new_raw), 1e-12)
+                
+                # 估算新 dispersion (简化计算，只用 centroid 之间的近似，或者严谨计算？)
+                # 严谨计算需要遍历所有向量，太慢。这里可以用近似公式：
+                # TotalDist_new approx TotalDist_A + TotalDist_B + cost_of_merging_means
+                # 还是直接用“时间约束”+“严格阈值”来挡比较好？
+                # 用户建议: "只有当合并后离散度不上升（或上升 < 0.02）才允许 merge"
+                # Let's verify accurately.
+                
+                # Get indices
+                idx_a = [ii for ii, t in enumerate(labels) if t == topics[j]]
+                idx_b = [ii for ii, t in enumerate(labels) if t == topics[other_j]]
+                vecs_ab = seg_vecs[idx_a + idx_b]
+                
+                sims_new = vecs_ab @ c_new
+                disp_new = 1.0 - np.mean(sims_new)
+                
+                disp_a = topic_dispersion[j]
+                disp_b = topic_dispersion[other_j]
+                
+                worst_pre = max(disp_a, disp_b)
+                if disp_new > (worst_pre + coherence_loss_threshold):
+                    # 拒绝合并：变松散了
+                    continue
+                    
+                # [Hard Constraint] 时间分布不重叠且间隔过大
+                # 比如相隔 > 7天，除非语义极强否则不合。
+                # 这里简单检查：如果 start_time 差距很大，视为不同事件？
+                # 或者检查时间范围的 overlap?
+                # 用户建议: "两个 topic 的时间分布几乎不重叠（比如相隔 >7 天）时"
+                # 我们 check min/max ts
+                # We need segment timestamps.
+                # segs is available.
+                ts_a = [segs[ii].start_ts for ii in idx_a]
+                ts_b = [segs[ii].start_ts for ii in idx_b]
+                min_a, max_a = min(ts_a), max(ts_a)
+                min_b, max_b = min(ts_b), max(ts_b)
+                
+                # gap calculation
+                gap_days = 0.0
+                if max_a < min_b:
+                    gap_days = (min_b - max_a).total_seconds() / 86400.0
+                elif max_b < min_a:
+                    gap_days = (min_a - max_b).total_seconds() / 86400.0
+                
+                if gap_days > max_gap_days:
+                    # 除非 score 极高 (e.g. > 0.98)，否则拒绝
+                    if score < 0.98:
+                        continue
+
                 uf.union(j, other_j)
 
     root_to_new: Dict[int, int] = {}
@@ -1455,9 +1645,13 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument("--merge-seconds", type=int, default=45)
 
     # segmentation
+    # segmentation
     ap.add_argument("--hard-gap-seconds", type=int, default=8 * 60)
     ap.add_argument("--sim-threshold", type=float, default=0.45)
-    ap.add_argument("--min-utts-per-seg", type=int, default=8)
+    ap.add_argument("--min-utts-per-seg", type=int, default=4)
+    ap.add_argument("--min-seconds-before_split", type=int, default=0)
+    ap.add_argument("--pass-b-merge-gap", type=float, default=120.0, help="Pass B合并最大时间间隔")
+    ap.add_argument("--pass-b-merge-sim", type=float, default=0.75, help="Pass B合并最小相似度")
 
     # segment embedding cache
     ap.add_argument("--seg-embed-max-chars", type=int, default=1200)
@@ -1477,9 +1671,9 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument("--min-cluster-size", type=int, default=8, help="允许更小的话题簇")
     ap.add_argument("--dbscan-eps", type=float, default=0.18)
     ap.add_argument("--dbscan-min-samples", type=int, default=8)
-    ap.add_argument("--umap-neighbors", type=int, default=10)
+    ap.add_argument("--umap-neighbors", type=int, default=20)
     ap.add_argument("--umap-components", type=int, default=15)
-    ap.add_argument("--umap-min-dist", type=float, default=0.0)
+    ap.add_argument("--umap-min-dist", type=float, default=0.1)
     ap.add_argument("--hdbscan-min-samples", type=int, default=2)
     ap.add_argument("--cluster-selection", choices=["eom", "leaf"], default="leaf")
     ap.add_argument(
@@ -1517,6 +1711,12 @@ def main(argv: Optional[List[str]] = None):
         type=float,
         default=0.40,
         help="更积极分配噪声到最近topic",
+    )
+    ap.add_argument(
+        "--assign-short-margin",
+        type=float,
+        default=0.05,
+        help="分配噪声时的边际差阈值(top1-top2)",
     )
 
     # refine mixed topics (二次拆分混杂topic)
@@ -1565,6 +1765,18 @@ def main(argv: Optional[List[str]] = None):
     )
     ap.add_argument("--topk-candidates", type=int, default=30)
     ap.add_argument("--merge-score", type=float, default=0.90, help="rerank合并阈值")
+    ap.add_argument(
+        "--merge-coherence-loss",
+        type=float,
+        default=0.02,
+        help="rerank合并允许的离散度恶化阈值",
+    )
+    ap.add_argument(
+        "--merge-max-gap-days",
+        type=float,
+        default=7.0,
+        help="rerank合并允许的最大时间间隔(天)",
+    )
 
     # topic labeling - 默认启用
     ap.add_argument(
@@ -1599,26 +1811,39 @@ def main(argv: Optional[List[str]] = None):
         args.out, f"utter_vecs_{args.dimension}_{args.embed_dtype}.bin"
     )
     utt_vecs_mm = embed_utterances_to_memmap(
-        client=client,
-        utts=utts,
-        out_path=mm_path,
+        client,
+        utts,
+        mm_path,
         model=args.embed_model,
         dimension=args.dimension,
-        batch_size=min(args.embed_batch, 10),
+        batch_size=args.embed_batch,
         max_chars_per_text=args.embed_max_chars,
         dtype=args.embed_dtype,
     )
     print(f"[4] utterance vectors memmap: {mm_path} shape={utt_vecs_mm.shape}")
 
-    # 2) segmentation
-    segs = build_segments(
-        utts=utts,
-        utt_vecs_mm=utt_vecs_mm,
+    # 2) Segmentation (Pass A + Pass B)
+    print(f"[5] Segmenting (Pass A: aggressive split)...")
+    segs_a = build_segments(
+        utts,
+        utt_vecs_mm,
         hard_gap_seconds=args.hard_gap_seconds,
         sim_threshold=args.sim_threshold,
         min_utts_per_segment=args.min_utts_per_seg,
+        min_seconds_before_split=args.min_seconds_before_split,
+        max_preview_chars=220,
     )
-    print(f"[5] segments={len(segs)}")
+    print(f"    Pass A got {len(segs_a)} segments. Running Pass B (merge adjacent)...")
+
+    segs = merge_adjacent_segments(
+        segs_a,
+        None, # seg_vecs not ready
+        utts,
+        utt_vecs_mm,
+        sim_threshold=args.pass_b_merge_sim,
+        max_gap_seconds=args.pass_b_merge_gap,
+    )
+    print(f"    Pass B result: {len(segs)} segments.")
 
     # 3) segment embeddings (关键：用压缩段文本再 embed)
     seg_cache = os.path.join(args.out, f"segment_vecs_{args.dimension}.npy")
@@ -1700,6 +1925,7 @@ def main(argv: Optional[List[str]] = None):
         segs=segs,
         min_utts_for_cluster=args.min_seg_utts_for_cluster,
         assign_threshold=args.assign_short_threshold,
+        assign_margin=args.assign_short_margin,
     )
     # 保持低信息段为噪声
     labels[low_info_mask] = -1
@@ -1735,6 +1961,8 @@ def main(argv: Optional[List[str]] = None):
             candidate_cos=args.candidate_cos,
             topk_candidates=args.topk_candidates,
             merge_score_threshold=args.merge_score,
+            coherence_loss_threshold=args.merge_coherence_loss,
+            max_gap_days=args.merge_max_gap_days,
         )
         merged_map = old_to_new
         labels = labels2

@@ -2207,7 +2207,7 @@ def extract_evidence_sentences(
 
 
 # ----------------------------
-# Topic labeling with DeepSeek-V3.2
+# Topic labeling with LLM
 # ----------------------------
 def check_topic_label_quality(
     title: str,
@@ -2283,12 +2283,12 @@ def generate_topic_labels(
     max_retries: int = 1,
 ) -> Dict[int, Dict[str, str]]:
     """
-    使用 DeepSeek-V3.2 为每个 topic 生成标题和摘要。
+    使用 LLM 为每个 topic 生成标题和摘要。
 
     Returns:
         Dict[topic_id, {"title": str, "summary": str}]
     """
-    print("\n[topic-labeling] generating labels with DeepSeek-V3.2...")
+    print("\n[topic-labeling] generating labels with LLM...")
 
     # 按 topic 分组
     topic_to_segs: Dict[int, List[int]] = {}
@@ -2422,7 +2422,7 @@ def generate_topic_labels(
                     {"role": "user", "content": user_prompt}
                 ]
                 completion = client.chat.completions.create(
-                    model="deepseek-v3.2",
+                    model="Moonshot-Kimi-K2-Instruct",
                     messages=messages,
                     extra_body={"enable_thinking": False},
                     temperature=temp,

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useMemo } from 'react';
 import { useData } from '../contexts/DataContext';
 import { Link } from 'react-router-dom';
 import TopicGalaxy from '../components/TopicGalaxy';
+import MediaStatsSection from '../components/viz/MediaStatsSection';
 import { useInView, useMotionValue, useSpring, motion } from 'framer-motion';
 
 const AnimatedNumber = ({ value }: { value: number }) => {
@@ -38,11 +39,13 @@ const Landing: React.FC = () => {
     socialCentrality,
     userPersona,
     achievements,
+    mediaStats,
     loadGlobalStats,
     loadUserMessagingStyle,
     loadSocialCentrality,
     loadUserPersona,
     loadAchievements,
+    loadMediaStats,
   } = useData();
 
   // Load additional stats on mount
@@ -52,6 +55,7 @@ const Landing: React.FC = () => {
     loadSocialCentrality();
     loadUserPersona();
     loadAchievements();
+    loadMediaStats();
   }, []);
 
   // Compute Hall of Fame winners
@@ -148,7 +152,7 @@ const Landing: React.FC = () => {
 
         <div className="flex flex-col md:flex-row gap-6 justify-center items-center pointer-events-auto"> {/* Re-enable pointer events for buttons */}
           <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full md:w-auto">
-            开启旅程
+            话题时间线
           </Link>
           <div className="flex gap-4 w-full md:w-auto justify-center">
             <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap">
@@ -312,6 +316,9 @@ const Landing: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* 媒体统计区域 */}
+        {mediaStats && <MediaStatsSection mediaStats={mediaStats} users={users} />}
       </div>
     </div>
   );

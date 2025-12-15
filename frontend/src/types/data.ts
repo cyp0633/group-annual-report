@@ -176,3 +176,41 @@ export interface UserActivityMetric {
 export interface UserActivityMetricsMap {
   [key: string]: UserActivityMetric;
 }
+
+export interface MediaStats {
+  global: {
+    voice_total: number;
+    voice_duration_total: number;
+    share_total: number;
+    file_total: number;
+    file_size_total: number;
+    share_platforms: Record<string, number>;
+  };
+  rankings: {
+    voice_top3: Array<[number, number]>; // [user_id, count]
+    share_top3: Array<[number, number]>;
+    file_top3: Array<[number, number]>;
+  };
+  by_user: Record<string, UserMediaData>;
+}
+
+export interface UserMediaData {
+  voice: {
+    count: number;
+    total_duration: number;
+    max_duration: number;
+    timestamps: string[];
+  };
+  share: {
+    count: number;
+    platforms: string[];
+    timestamps: string[];
+  };
+  file: {
+    count: number;
+    total_size: number;
+    types: string[];
+    filenames: string[];
+  };
+  awards: string[];
+}

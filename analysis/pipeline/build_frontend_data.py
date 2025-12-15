@@ -23,6 +23,7 @@ from .stats import (
     build_social_graph,
     compute_achievement_counts,
     compute_global_stats,
+    compute_media_stats,
     compute_social_centrality,
     compute_topic_loyalty_score,
     compute_topic_metrics_extra,
@@ -234,6 +235,12 @@ def main():
         enriched_messages,
         user_stats,
     )
+    
+    # Compute media statistics
+    media_stats = compute_media_stats(
+        enriched_messages,
+        user_stats,
+    )
 
     print("[5] Building frontend files...")
     ensure_dir(args.out)
@@ -284,6 +291,9 @@ def main():
     # Write user activity metrics
     user_activity_metrics_str = {str(k): v for k, v in user_activity_metrics.items()}
     write_json(f"{args.out}/user_activity_metrics.json", user_activity_metrics_str)
+    
+    # Write media statistics
+    write_json(f"{args.out}/media_stats.json", media_stats)
 
     print(f"[done] Frontend data written to {args.out}/")
     print("    - meta.json")
@@ -300,6 +310,7 @@ def main():
     print("    - topic_loyalty.json")
     print("    - achievements.json")
     print("    - user_activity_metrics.json")
+    print("    - media_stats.json")
 
 
 if __name__ == "__main__":

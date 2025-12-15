@@ -411,7 +411,168 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         </div>
       )
     },
-    // Slide 8: Summary
+    // Slide 8: 多媒体画像
+    {
+      bg: "bg-gradient-to-br from-purple-900 via-indigo-900 to-slate-900",
+      content: (() => {
+        const { mediaStats } = useData();
+        const userMediaData = mediaStats?.by_user?.[String(user.user_id)];
+        
+        // 如果用户没有任何媒体数据，跳过此页面（在 slides.filter 中处理）
+        if (!userMediaData || (
+          userMediaData.voice.count === 0 && 
+          userMediaData.share.count === 0 && 
+          userMediaData.file.count === 0
+        )) {
+          return null;
+        }
+
+        const voice = userMediaData.voice;
+        const share = userMediaData.share;
+        const file = userMediaData.file;
+        const awards = userMediaData.awards || [];
+        
+        // 计算平台分布
+        const platformCounts: Record<string, number> = {};
+        share.platforms.forEach(p => {
+          platformCounts[p] = (platformCounts[p] || 0) + 1;
+        });
+        
+        const platformNames: Record<string, string> = {
+          bilibili: 'B站',
+          chat_history: '聊天记录',
+          article: '文章',
+          xiaohongshu: '小红书',
+          other: '其他',
+        };
+        
+        const awardLabels: Record<string, string> = {
+          voice_king: '🎙️ 语音话痨王',
+          voice_author: '📖 语音长篇作家',
+          share_master: '🔗 外链劳模',
+          bilibili_missionary: '📺 B站传教士',
+          xiaohongshu_ambassador: '📷 小红书安利官',
+          chat_collector: '💬 聊天记录收藏家',
+          night_sharer: '🌃 夜间分享怪',
+          academic_expert: '📚 学术高人',
+        };
+
+        return (
+          <div className="p-8 overflow-y-auto h-full">
+            <h3 className="text-yellow-400 mb-8 uppercase tracking-widest text-center">📱 你的多媒体画像</h3>
+            
+            <div className="max-w-2xl mx-auto space-y-6">
+              {/* 语音数据 */}
+              {voice.count > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
+                >
+                  <h4 className="text-xl mb-4 text-purple-400 font-bold">🎙️ 语音数据</h4>
+                  <div className="grid grid-cols-3 gap-4">
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">{voice.count}</div>
+                      <div className="text-xs text-gray-400">语音消息</div>
+                    </div>
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">{(voice.total_duration / 60).toFixed(1)}m</div>
+                      <div className="text-xs text-gray-400">总时长</div>
+                    </div>
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">{voice.max_duration}s</div>
+                      <div className="text-xs text-gray-400">最长语音</div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {/* 分享数据 */}
+              {share.count > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.1 }}
+                  className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
+                >
+                  <h4 className="text-xl mb-4 text-cyan-400 font-bold">🔗 分享数据</h4>
+                  <div className="text-center mb-4">
+                    <div className="text-4xl font-bold text-white">{share.count}</div>
+                    <div className="text-xs text-gray-400">次分享</div>
+                  </div>
+                  {Object.keys(platformCounts).length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-sm text-gray-400 mb-2">平台分布</div>
+                      {Object.entries(platformCounts)
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([platform, count]) => (
+                          <div key={platform} className="flex items-center gap-2">
+                            <div className="w-20 text-xs text-gray-400">{platformNames[platform] || platform}</div>
+                            <div className="flex-1 h-4 bg-white/10 rounded-full overflow-hidden">
+                              <div 
+                                className="h-full bg-gradient-to-r from-cyan-500 to-blue-600" 
+                                style={{ width: `${(count / share.count) * 100}%` }}
+                              />
+                            </div>
+                            <div className="w-12 text-right text-xs text-white">{count}次</div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+
+              {/* 文件数据 */}
+              {file.count > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.2 }}
+                  className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
+                >
+                  <h4 className="text-xl mb-4 text-emerald-400 font-bold">📦 文件数据</h4>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">{file.count}</div>
+                      <div className="text-xs text-gray-400">个文件</div>
+                    </div>
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">
+                        {(file.total_size / 1024 / 1024).toFixed(1)}MB
+                      </div>
+                      <div className="text-xs text-gray-400">总大小</div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {/* 奖项展示 */}
+              {awards.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.3 }}
+                  className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
+                >
+                  <h4 className="text-xl mb-4 text-yellow-400 font-bold">🏆 获得的奖项</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {awards.map(award => (
+                      <div
+                        key={award}
+                        className="px-4 py-2 bg-gradient-to-r from-yellow-500/20 to-orange-500/20 border border-yellow-500/30 rounded-full text-sm"
+                      >
+                        {awardLabels[award] || award}
+                      </div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </div>
+          </div>
+        );
+      })()
+    },
+    // Slide 9: Summary
     {
       bg: "bg-black",
       content: (
@@ -477,7 +638,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         </div>
       )
     }
-  ];
+  ].filter(slide => slide.content !== null); // 过滤掉没有内容的slide
 
   const paginate = (newDirection: number) => {
     const newPage = page + newDirection;

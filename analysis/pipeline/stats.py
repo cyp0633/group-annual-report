@@ -1108,3 +1108,185 @@ def compute_user_activity_metric(
     
     return result
 
+
+def compute_media_stats(
+    enriched_messages: List[Dict[str, Any]],
+    user_stats: Dict[int, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    计算语音/分享/文件统计
+    
+    返回:
+    - global: 全局统计 (用于首页)
+    - rankings: TOP 3 排行榜 (用于首页)
+    - by_user: 个人详细统计 (用于个人报告)
+    """
+    import json
+    from pathlib import Path
+    
+    # 全局统计 (用于首页)
+    global_stats = {
+        "voice_total": 0,
+        "voice_duration_total": 0,
+        "share_total": 0,
+        "file_total": 0,
+        "file_size_total": 0,
+        "share_platforms": defaultdict(int),  # 不关联用户
+    }
+    
+    # 个人统计 (用于个人报告)
+    user_media_stats: Dict[int, Dict] = defaultdict(lambda: {
+        "voice": {"count": 0, "total_duration": 0, "max_duration": 0, "timestamps": []},
+        "share": {"count": 0, "platforms": [], "timestamps": []},
+        "file": {"count": 0, "total_size": 0, "types": [], "filenames": []},
+    })
+    
+    def extract_platform(app_msg: str) -> str:
+        """从 app_msg 提取平台信息"""
+        if not app_msg:
+            return "other"
+        try:
+            data = json.loads(app_msg)
+            app = data.get("app", "")
+            if "bili" in app.lower():
+                return "bilibili"
+            elif "multimsg" in app:
+                return "chat_history"
+            elif "structmsg" in app or "news" in str(data):
+                return "article"
+            # 可以添加更多平台判断
+        except:
+            pass
+        return "other"
+    
+    # 遍历所有消息
+    for msg in enriched_messages:
+        user_id = msg.get("sender_qq")
+        if not user_id:
+            continue
+            
+        msg_type = msg.get("msg_type")
+        timestamp = msg.get("timestamp")
+        
+        if msg_type == "voice":
+            voice_data = msg.get("content_data", {}).get("voice", {})
+            duration = voice_data.get("duration", 0)
+            
+            # 全局
+            global_stats["voice_total"] += 1
+            global_stats["voice_duration_total"] += duration
+            
+            # 个人
+            user_media_stats[user_id]["voice"]["count"] += 1
+            user_media_stats[user_id]["voice"]["total_duration"] += duration
+            user_media_stats[user_id]["voice"]["max_duration"] = max(
+                user_media_stats[user_id]["voice"]["max_duration"], duration
+            )
+            if timestamp:
+                user_media_stats[user_id]["voice"]["timestamps"].append(timestamp)
+            
+        elif msg_type == "share":
+            share_data = msg.get("content_data", {}).get("share", {})
+            platform = extract_platform(share_data.get("app_msg", ""))
+            
+            # 全局
+            global_stats["share_total"] += 1
+            global_stats["share_platforms"][platform] += 1
+            
+            # 个人
+            user_media_stats[user_id]["share"]["count"] += 1
+            user_media_stats[user_id]["share"]["platforms"].append(platform)
+            if timestamp:
+                user_media_stats[user_id]["share"]["timestamps"].append(timestamp)
+            
+        elif msg_type == "file":
+            file_data = msg.get("content_data", {}).get("file", {})
+            file_size = file_data.get("size", 0)
+            file_name = file_data.get("name", "")
+            
+            # 全局
+            global_stats["file_total"] += 1
+            global_stats["file_size_total"] += file_size
+            
+            # 个人
+            user_media_stats[user_id]["file"]["count"] += 1
+            user_media_stats[user_id]["file"]["total_size"] += file_size
+            if file_name:
+                user_media_stats[user_id]["file"]["types"].append(Path(file_name).suffix)
+                user_media_stats[user_id]["file"]["filenames"].append(file_name)
+    
+    # 计算全局奖项 (TOP 3，仅昵称和数量)
+    voice_ranking = sorted(
+        [(uid, data["voice"]["count"]) for uid, data in user_media_stats.items() if data["voice"]["count"] > 0],
+        key=lambda x: x[1], reverse=True
+    )[:3]
+    
+    share_ranking = sorted(
+        [(uid, data["share"]["count"]) for uid, data in user_media_stats.items() if data["share"]["count"] > 0],
+        key=lambda x: x[1], reverse=True
+    )[:3]
+    
+    file_ranking = sorted(
+        [(uid, data["file"]["count"]) for uid, data in user_media_stats.items() if data["file"]["count"] > 0],
+        key=lambda x: x[1], reverse=True
+    )[:3]
+    
+    # 计算个人奖项
+    for user_id, media_data in user_media_stats.items():
+        awards = []
+        
+        voice = media_data.get("voice", {})
+        share = media_data.get("share", {})
+        file_info = media_data.get("file", {})
+        
+        # 语音奖项
+        if voice.get("count", 0) >= 5:
+            awards.append("voice_king")
+        if voice.get("count", 0) > 0:
+            avg_duration = voice["total_duration"] / voice["count"]
+            if avg_duration > 30:
+                awards.append("voice_author")
+        
+        # 分享奖项
+        share_count = share.get("count", 0)
+        if share_count >= 5:
+            awards.append("share_master")
+        
+        platforms = share.get("platforms", [])
+        platform_counts = Counter(platforms)
+        if platform_counts.get("bilibili", 0) >= 5:
+            awards.append("bilibili_missionary")
+        if platform_counts.get("xiaohongshu", 0) >= 5:
+            awards.append("xiaohongshu_ambassador")
+        if platform_counts.get("chat_history", 0) >= 3:
+            awards.append("chat_collector")
+        
+        # 夜间分享 (23:00-06:00)
+        night_shares = [
+            ts for ts in share.get("timestamps", [])
+            if ts and (23 <= parse_ts(ts).hour or parse_ts(ts).hour < 6)
+        ]
+        if len(night_shares) >= 3:
+            awards.append("night_sharer")
+        
+        # 文件奖项
+        if file_info.get("count", 0) > 0:
+            file_types = file_info.get("types", [])
+            if any(ext.lower() in [".pdf", ".doc", ".docx", ".zip"] for ext in file_types):
+                awards.append("academic_expert")
+        
+        media_data["awards"] = awards
+    
+    return {
+        "global": {
+            **global_stats,
+            "share_platforms": dict(global_stats["share_platforms"]),
+        },
+        "rankings": {
+            "voice_top3": voice_ranking,
+            "share_top3": share_ranking,
+            "file_top3": file_ranking,
+        },
+        "by_user": {str(uid): data for uid, data in user_media_stats.items()},
+    }
+

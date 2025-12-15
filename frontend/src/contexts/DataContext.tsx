@@ -10,7 +10,8 @@ import type {
   MessagingStyle,
   Centrality,
   TopicLoyalty,
-  AchievementStats
+  AchievementStats,
+  MediaStats
 } from '../types/data';
 
 interface DataContextType {
@@ -26,6 +27,7 @@ interface DataContextType {
   topicLoyalty: Record<string, TopicLoyalty> | null;
   achievements: AchievementStats | null;
   topicKeywords: Record<string, string[]> | null;
+  mediaStats: MediaStats | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
@@ -37,6 +39,7 @@ interface DataContextType {
   loadTopicLoyalty: () => Promise<void>;
   loadAchievements: () => Promise<void>;
   loadTopicKeywords: () => Promise<void>;
+  loadMediaStats: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -54,6 +57,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [topicLoyalty, setTopicLoyalty] = useState<Record<string, TopicLoyalty> | null>(null);
   const [achievements, setAchievements] = useState<AchievementStats | null>(null);
   const [topicKeywords, setTopicKeywords] = useState<Record<string, string[]> | null>(null);
+  const [mediaStats, setMediaStats] = useState<MediaStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -216,6 +220,19 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loadMediaStats = async () => {
+    if (mediaStats) return;
+    try {
+      const res = await fetch('/data/media_stats.json');
+      if (res.ok) {
+        const data = await res.json();
+        setMediaStats(data);
+      }
+    } catch (err) {
+      console.error("Failed to load media stats", err);
+    }
+  };
+
   return (
     <DataContext.Provider value={{ 
       meta, 
@@ -230,6 +247,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       topicLoyalty,
       achievements,
       topicKeywords,
+      mediaStats,
       isLoading, 
       error, 
       loadGraphData,
@@ -241,6 +259,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadTopicLoyalty,
       loadAchievements,
       loadTopicKeywords,
+      loadMediaStats,
     }}>
       {children}
     </DataContext.Provider>

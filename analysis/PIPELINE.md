@@ -100,36 +100,16 @@ python -m analysis.pipeline.build_frontend_data \
 - `topic_metrics_extra.json`: 话题增强补充指标（跨度/复燃/Top参与者等）
 - `user_persona.json`: 用户画像补充指标（Top话题、活跃时段、金句等）
 - `topic_keywords.json`: 话题关键词/词频（仅大话题，需 jieba）
+- `user_messaging_style.json`: 用户聊天风格（平均字数、表情密度、回复速度等）
+- `social_centrality.json`: 社交网络中心性指标（度中心性、介数中心性、PageRank）
+- `topic_loyalty.json`: 用户话题忠诚度（专注度评分、主导话题等）
+- `achievements.json`: 成就统计（夜猫子、快速回复者、话题复燃者等）
+- `user_activity_metrics.json`: 用户活跃度综合评分
+- `media_stats.json`: **[新增]** 多媒体统计（语音/分享/文件）
 
 ## 步骤 3: LLM 跑批（可选）
 
-### 3.1 生成用户奖项
-
-需要设置 API key（二选一）：
-
-```bash
-# 方式1: 使用 DashScope（推荐，自动使用兼容端点）
-export DASHSCOPE_API_KEY="your-dashscope-key"
-
-# 方式2: 使用其他 OpenAI-compatible API
-export OPENAI_API_KEY="your-api-key"
-export OPENAI_BASE_URL="https://api.openai.com/v1"  # 可选，默认 OpenAI
-export OPENAI_MODEL="deepseek-v3.2"  # 可选，默认 deepseek-v3.2（与 chat_topics_dashscope.py 一致）
-```
-
-**注意**: 如果设置了 `DASHSCOPE_API_KEY`，会自动使用 DashScope 的兼容端点，无需单独配置 `OPENAI_BASE_URL`。
-
-生成用户奖项：
-
-```bash
-python -m analysis.pipeline.llm_awards \
-  --enriched analysis/out_frontend/enriched_messages.jsonl \
-  --topics analysis/out_topics/topic_stats.json \
-  --out analysis/out_frontend/users_awards.json \
-  --resume  # 支持断点续跑
-```
-
-**输出**: `analysis/out_frontend/users_awards.json`
+### 3.1 生成用户奖项（已弃用）
 
 ### 3.2 生成话题分类/情绪
 
@@ -155,7 +135,6 @@ python -m analysis.pipeline.build_frontend_data \
   --enriched analysis/out_frontend/enriched_messages.jsonl \
   --segments analysis/out_topics/segments_with_topics.json \
   --topics analysis/out_topics/topic_stats.json \
-  --awards analysis/out_frontend/users_awards.json \
   --topic-labels analysis/out_frontend/topics_labels_extra.json \
   --out analysis/out_frontend
 ```
@@ -181,9 +160,6 @@ python -m analysis.pipeline.build_frontend_data \
 
 # 4. LLM 跑批（可选）
 export DASHSCOPE_API_KEY="your-key"  # 或使用 OPENAI_API_KEY
-python -m analysis.pipeline.llm_awards \
-  --out analysis/out_frontend/users_awards.json \
-  --resume
 python -m analysis.pipeline.llm_topic_labels \
   --out analysis/out_frontend/topics_labels_extra.json \
   --skip-noise \
@@ -192,7 +168,6 @@ python -m analysis.pipeline.llm_topic_labels \
 # 5. 重新生成前端数据（包含 LLM 结果）
 python -m analysis.pipeline.build_frontend_data \
   --input messages.json \
-  --awards analysis/out_frontend/users_awards.json \
   --topic-labels analysis/out_frontend/topics_labels_extra.json \
   --out analysis/out_frontend
 ```
@@ -225,7 +200,6 @@ python -m analysis.pipeline.build_frontend_data \
 - `message_count`, `topic_participation_count`
 - `reply_received_count`, `reply_sent_count`
 - `longest_gap_break_hours`
-- `award`（如果运行了 LLM）
 
 ### graph_data.json
 ```json
@@ -278,6 +252,135 @@ python -m analysis.pipeline.build_frontend_data \
 - `top_terms[]`: Top 30 关键词 `{term, weight}`（weight 为 TF 归一化值）
 
 **注意**: 需要安装 `jieba` 包才能生成此文件。如果未安装，会跳过关键词提取。
+
+### user_messaging_style.json
+用户聊天风格指标，每个用户包含：
+- `user_id`: 用户ID
+- `avg_message_length_words`: 平均消息字数
+- `emoji_count`: 表情符号总数
+- `emoji_density`: 表情密度（表情数/消息数）
+- `question_rate`: 提问比例（%）
+- `exclamation_rate`: 感叹比例（%）
+- `median_reply_latency_seconds`: 中位回复延迟（秒）
+- `max_consecutive_messages`: 最大连续消息数
+- `chronotype_hour`: 最活跃小时（浮点数）
+- `chronotype_label`: 作息类型标签（Night Owl/Morning Person/Insomniac/Regular）
+
+### social_centrality.json
+社交网络中心性指标，每个用户包含：
+- `user_id`: 用户ID
+- `degree`: 度中心性（连接数）
+- `betweenness_centrality`: 介数中心性（桥梁作用）
+- `pagerank`: PageRank 值（影响力）
+
+### topic_loyalty.json
+用户话题忠诚度指标，每个用户包含：
+- `user_id`: 用户ID
+- `loyalty_score`: 忠诚度评分（0-1，值越高越专注于少数话题）
+- `dominant_topic_id`: 主导话题ID
+- `dominant_topic_ratio`: 主导话题占比
+
+### achievements.json
+全群成就统计：
+```json
+{
+  "night_owls_count": 4,           // 夜猫子数量（3AM活跃）
+  "sub_60s_responders_count": 5,   // 快速回复者数量（<60s）
+  "reviver_count": 17,              // 话题复燃者数量
+  "firestarter_5plus_count": 3,    // 话题发起者数量（≥5次）
+  "monologuer_5plus_count": 26     // 连珠炮数量（连续≥5条消息）
+}
+```
+
+### user_activity_metrics.json
+用户活跃度综合评分，每个用户包含：
+- `user_id`: 用户ID
+- `nickname`: 昵称
+- `activity_score`: 活跃度综合评分（0-100）
+- `message_count`: 消息数
+- `topic_participation_count`: 参与话题数
+- `reply_engagement`: 回复互动数（发送+接收）
+- `active_days`: 活跃天数
+- `consistency_factor`: 一致性系数（0-1）
+- `breakdown`: 评分细节
+  - `message_score`: 消息量得分
+  - `topic_score`: 话题参与得分
+  - `engagement_score`: 互动得分
+  - `days_score`: 活跃天数得分
+  - `consistency_bonus`: 一致性加成（%）
+
+### media_stats.json **[新增]**
+多媒体消息统计，包含全局统计、排行榜和个人详细数据：
+
+```json
+{
+  "global": {
+    "voice_total": 40,                    // 语音消息总数
+    "voice_duration_total": 889,          // 语音总时长（秒）
+    "share_total": 135,                   // 分享链接总数
+    "file_total": 4,                      // 文件传输总数
+    "file_size_total": 382521071,         // 文件总大小（字节）
+    "share_platforms": {                  // 分享平台分布
+      "bilibili": 45,
+      "chat_history": 30,
+      "article": 20,
+      "xiaohongshu": 15,
+      "other": 25
+    }
+  },
+  "rankings": {
+    "voice_top3": [[1084281732, 15], ...],  // [user_id, count]
+    "share_top3": [[359940551, 20], ...],
+    "file_top3": [[1827457081, 2], ...]
+  },
+  "by_user": {
+    "1084281732": {
+      "voice": {
+        "count": 15,
+        "total_duration": 340,
+        "max_duration": 50,
+        "timestamps": ["2025-01-05 14:23:11", ...]
+      },
+      "share": {
+        "count": 12,
+        "platforms": ["bilibili", "bilibili", ...],
+        "timestamps": ["2025-01-03 09:15:22", ...]
+      },
+      "file": {
+        "count": 0,
+        "total_size": 0,
+        "types": [],
+        "filenames": []
+      },
+      "awards": [                           // 媒体相关奖项
+        "voice_king",                       // 🎙️ 语音话痨王 (≥5条)
+        "voice_author",                     // 📖 语音长篇作家 (平均>30秒)
+        "share_master",                     // 🔗 外链劳模 (≥5次)
+        "bilibili_missionary",              // 📺 B站传教士 (B站≥5次)
+        "xiaohongshu_ambassador",           // 📷 小红书安利官 (小红书≥5次)
+        "chat_collector",                   // 💬 聊天记录收藏家 (≥3次)
+        "night_sharer",                     // 🌃 夜间分享怪 (23:00-06:00 ≥3次)
+        "academic_expert"                   // 📚 学术高人 (有PDF/文档)
+      ]
+    }
+  }
+}
+```
+
+**功能说明**:
+- 统计 `msg_type` 为 `voice`/`share`/`file` 的消息
+- 从 `content_data` 中提取语音时长、分享平台、文件大小等信息
+- 自动识别分享平台：B站、小红书、聊天记录、文章等
+- 计算全局统计和 TOP 3 排行榜（不关联具体用户内容，保护隐私）
+- 为每个用户生成详细的媒体使用数据和奖项判定
+- 前端首页显示全局统计，个人报告显示详细数据
+
+**平台识别逻辑**:
+- `bilibili`: app_msg 中包含 "bili"
+- `chat_history`: app_msg 中包含 "multimsg"
+- `article`: app_msg 中包含 "structmsg" 或 "news"
+- `xiaohongshu`: 需扩展识别逻辑
+- `other`: 未识别的平台
 
 ## 常见问题
 

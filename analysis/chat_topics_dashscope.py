@@ -19,6 +19,7 @@ chat_topics_dashscope.py
   pip install umap-learn hdbscan
 """
 
+from __future__ import annotations
 import os
 import re
 import json
@@ -1632,9 +1633,22 @@ class UnionFind:
 def build_topic_signatures(
     segs: List[Segment],
     labels: np.ndarray,
-    max_segs_per_topic: int = 8,
-    max_chars: int = 1600,
+    seg_vecs: Optional[np.ndarray] = None,
+    seg_texts: Optional[List[str]] = None,
+    max_segs_per_topic: int = 6,
+    max_chars: int = 1800,
+    per_seg_chars: int = 420,
+    min_seg_chars: int = 10,
 ) -> Dict[int, str]:
+    """
+    Build per-topic "signature text" for reranker.
+
+    Old behavior: take first N segments' text_preview (often short + noisy + time-biased).
+    New behavior (preferred when seg_texts+seg_vecs are provided):
+      - pick representative segments: earliest/middle/latest by time
+      - plus 1-3 most central segments (highest cosine to topic centroid)
+      - use segment compressed texts (seg_texts) rather than previews
+    """
     topic_to_segs: Dict[int, List[int]] = {}
     for i, tid in enumerate(labels.tolist()):
         if tid == -1:
@@ -1642,11 +1656,80 @@ def build_topic_signatures(
         topic_to_segs.setdefault(tid, []).append(i)
 
     sigs: Dict[int, str] = {}
+
+    def _clean_sig_text(t: str) -> str:
+        t = strip_role_markers((t or "").replace("\n", " ").strip())
+        t = normalize_text(t)
+        return t.strip()
+
+    def _pick_time_reps(idxs: List[int]) -> List[int]:
+        if not idxs:
+            return []
+        idxs_sorted = sorted(idxs, key=lambda i: segs[i].start_ts)
+        if len(idxs_sorted) == 1:
+            return [idxs_sorted[0]]
+        if len(idxs_sorted) == 2:
+            return [idxs_sorted[0], idxs_sorted[1]]
+        mid = idxs_sorted[len(idxs_sorted) // 2]
+        return [idxs_sorted[0], mid, idxs_sorted[-1]]
+
+    def _pick_central_reps(idxs: List[int], k: int) -> List[int]:
+        if seg_vecs is None or k <= 0 or not idxs:
+            return []
+        X = seg_vecs[idxs].astype(np.float32, copy=False)
+        # centroid in original embedding space
+        c = X.mean(axis=0)
+        c = c / max(np.linalg.norm(c), 1e-12)
+        sims = X @ c
+        order = np.argsort(-sims)  # desc
+        picked = []
+        for pos in order[: min(k, len(order))]:
+            picked.append(idxs[int(pos)])
+        return picked
+
     for tid, idxs in topic_to_segs.items():
-        parts = []
-        for si in idxs[:max_segs_per_topic]:
-            parts.append(segs[si].text_preview)
-        txt = "\n".join(parts).strip()
+        # Decide how many to sample
+        max_n = max(2, int(max_segs_per_topic))
+
+        chosen: List[int] = []
+        # 1) time representatives
+        chosen.extend(_pick_time_reps(idxs))
+
+        # 2) central representatives (fill remaining slots)
+        remaining = max_n - len(set(chosen))
+        if remaining > 0:
+            # Prefer 2-3 central reps when topic is large
+            k_central = min(3, remaining) if len(idxs) >= 8 else min(2, remaining)
+            chosen.extend(_pick_central_reps(idxs, k_central))
+
+        # de-dup, then keep chronological order for readability
+        chosen_uniq = sorted(set(chosen), key=lambda i: segs[i].start_ts)
+        chosen_uniq = chosen_uniq[:max_n]
+
+        parts: List[str] = []
+        for si in chosen_uniq:
+            raw = ""
+            if seg_texts is not None and 0 <= si < len(seg_texts):
+                raw = seg_texts[si]
+            else:
+                raw = segs[si].text_preview
+
+            t = _clean_sig_text(raw)
+            if not t:
+                continue
+            # skip obviously low-info segments (prevents rerank being fed garbage)
+            if segment_is_low_info(t, min_chars=min_seg_chars):
+                continue
+
+            # light truncation per segment to keep signature compact
+            if len(t) > int(per_seg_chars):
+                t = t[: int(per_seg_chars)] + "…"
+
+            # add a short date tag to reduce cross-month "topic field" accidental merges
+            dt = segs[si].start_ts.date().isoformat()
+            parts.append(f"[{dt}] {t}")
+
+        txt = "\n\n---\n\n".join(parts).strip()
         sigs[tid] = safe_text(txt[:max_chars])
     return sigs
 
@@ -1656,6 +1739,7 @@ def merge_topics_with_rerank(
     seg_vecs: np.ndarray,
     labels: np.ndarray,
     segs: List[Segment],
+    seg_texts: Optional[List[str]] = None,
     rerank_model: str = "qwen3-rerank",
     candidate_cos: float = 0.78,
     topk_candidates: int = 30,
@@ -1698,7 +1782,12 @@ def merge_topics_with_rerank(
         if topic_counts[j] > 0:
             topic_dispersion[j] /= topic_counts[j]
 
-    sigs = build_topic_signatures(segs, labels)
+    sigs = build_topic_signatures(
+        segs=segs,
+        labels=labels,
+        seg_vecs=seg_vecs,
+        seg_texts=seg_texts,
+    )
 
     uf = UnionFind(k)
 
@@ -1814,15 +1903,384 @@ def merge_topics_with_rerank(
 
 
 # ----------------------------
+# Topic labeling helpers
+# ----------------------------
+def extract_topic_memes(seg_texts: List[str], top_k: int = 5) -> List[str]:
+    """
+    从 segment 压缩文本中提取梗候选（#标签#、emoji、短梗词）。
+    """
+    from collections import Counter
+
+    combined_text = ' '.join(seg_texts)
+
+    # 提取#标签#
+    hashtags = re.findall(r'#([^#\s]+)#', combined_text)
+
+    # 提取emoji（简单版）
+    emoji_pattern = r'[\U0001F600-\U0001F64F\U0001F300-\U0001F5FF\U0001F680-\U0001F6FF\U0001F1E0-\U0001F1FF]'
+    emojis = re.findall(emoji_pattern, combined_text)
+
+    # 提取可能的短梗词（2-4字高频词，但排除停用词）
+    short_words = re.findall(r'[\w\u4e00-\u9fff]{2,4}', combined_text)
+    filtered_words = [w for w in short_words if w not in {
+        '的', '了', '和', '是', '就', '都', '而', '及', '与', '着', '或', '一个', '没有', '我们', '你们', '他们',
+        '这个', '那个', '这些', '那些', '这里', '那里', '什么', '怎么', '为什么', '怎么样',
+        '可以', '可能', '应该', '需要', '觉得', '感觉', '知道', '了解', '发现', '看到', '听说',
+        '时间', '今天', '昨天', '明天', '现在', '当时', '一直', '已经', '还是', '不过', '就是', '然后', '之后',
+        '上午', '下午', '晚上', '早上', '中午', '夜里', '凌晨', '点', '分', '秒'
+    }]
+
+    word_freq = Counter(filtered_words)
+    frequent_words = [word for word, freq in word_freq.most_common(20) if freq >= 3 and len(word) >= 2]
+
+    # 合并所有梗候选
+    all_memes = hashtags + emojis + frequent_words[:top_k]
+    return list(set(all_memes))[:top_k]  # 去重
+
+
+def is_noise_token(token: str) -> bool:
+    """
+    检查token是否为结构化噪声。
+    """
+    token_lower = token.lower().strip()
+
+    # 固定字段名/占位符
+    noise_fields = {
+        'at', 'emoji', 'url', 'uin', 'qq', 'col', 'nm', 'type', 'txt', 'nor', 'jp',
+        'pic', 'voice', 'file', 'share', 'link', 'video', 'audio', 'attach',
+        'msg', 'seq', 'time', 'timestamp', 'sender', 'content', 'quote', 'reply',
+        'group', 'member', 'admin', 'owner', 'role', 'level', 'score', 'rank'
+    }
+
+    if token_lower in noise_fields:
+        return True
+
+    # 纯数字或数字占比很高的token
+    if re.match(r'^\d+$', token):  # 纯数字
+        return True
+
+    digit_ratio = sum(1 for c in token if c.isdigit()) / len(token) if token else 0
+    if digit_ratio > 0.5:  # 数字占比超过50%
+        return True
+
+    # 很短的纯英文（通常是字段缩写）
+    if re.match(r'^[a-z]{1,2}$', token_lower):
+        return True
+
+    # 看起来像ID/hash的长串
+    if len(token) > 10 and (re.match(r'^\d+$', token) or re.match(r'^[a-f0-9]+$', token_lower)):
+        return True
+
+    return False
+
+
+def extract_topic_keywords_from_evidence(evidence_sentences: List[str], top_k: int = 8) -> List[str]:
+    """
+    从证据句子中提取实体优先的关键词候选。
+    强调实体/数值/专名，而不是简单词频。
+    """
+    import re
+
+    # 停用词列表
+    stopwords = {
+        '的', '了', '和', '是', '就', '都', '而', '及', '与', '着', '或', '一个', '没有', '我们', '你们', '他们',
+        '这个', '那个', '这些', '那些', '这里', '那里', '什么', '怎么', '为什么', '怎么样', '怎么样',
+        '好', '很', '太', '最', '更', '也', '还', '又', '但', '不过', '虽然', '因为', '所以', '如果', '那么',
+        '可以', '可能', '应该', '需要', '觉得', '感觉', '觉得', '看到', '听说', '知道', '了解', '发现', '发现',
+        '讨论', '聊天', '说', '讲', '问', '答', '回复', '发', '发消息', '消息', '群', '群里', '大家', '有人',
+        '时间', '今天', '昨天', '明天', '现在', '当时', '一直', '已经', '还是', '不过', '就是', '然后', '之后',
+        '上午', '下午', '晚上', '早上', '中午', '夜里', '凌晨', '点', '分', '秒',
+        '图片', '表情', '语音', '文件', '分享', '链接', '视频', '音频', '附件'
+    }
+
+    # 从证据句子中提取候选词
+    candidates_with_scores = []
+
+    for sentence in evidence_sentences:
+        # 提取2-8字符的词
+        words = re.findall(r'[\w\u4e00-\u9fff]{2,8}', sentence)
+
+        for word in words:
+            if word in stopwords or len(word.strip()) < 2 or is_noise_token(word):
+                continue
+
+            # 计算实体得分
+            entity_score = 0
+
+            # 包含数字且带单位/量级的加分
+            if re.search(r'\d', word):
+                if re.search(r'(w|万|亿|kg|斤|月|日|年|点|分|秒|块|元|人民币|美元)', word):
+                    entity_score += 2  # 数值+单位
+                else:
+                    entity_score += 1  # 普通数值
+
+            # 专有名词形态加分
+            if re.match(r'^[\u4e00-\u9fff]{2,4}$', word):  # 连续汉字2-4个
+                entity_score += 1
+            elif re.match(r'^[A-Z][a-zA-Z]{2,}$', word):  # 首字母大写的英文词
+                entity_score += 1.5
+
+            # 英文实体词加分（但排除短英文）
+            if re.match(r'^[A-Za-z]{3,}$', word) and not re.match(r'^[a-z]{1,2}$', word):
+                entity_score += 1
+
+            if entity_score > 0:
+                candidates_with_scores.append((word, entity_score))
+
+    # 按实体得分排序，取前top_k
+    if candidates_with_scores:
+        # 合并相同词的得分
+        word_scores = {}
+        for word, score in candidates_with_scores:
+            word_scores[word] = word_scores.get(word, 0) + score
+
+        # 按总得分排序
+        sorted_candidates = sorted(word_scores.items(), key=lambda x: x[1], reverse=True)
+        return [word for word, score in sorted_candidates[:top_k]]
+
+    return []
+
+
+def extract_topic_keywords(seg_texts: List[str], evidence_sentences: Optional[List[str]] = None, top_k: int = 10) -> List[str]:
+    """
+    提取主题关键词候选。从证据句子优先提取实体要素。
+    """
+    if evidence_sentences:
+        return extract_topic_keywords_from_evidence(evidence_sentences, top_k)
+
+    # fallback：从压缩文本提取（带噪声过滤）
+    from collections import Counter
+    import re
+
+    stopwords = {
+        '的', '了', '和', '是', '就', '都', '而', '及', '与', '着', '或', '一个', '没有', '我们', '你们', '他们',
+        '这个', '那个', '这些', '那些', '这里', '那里', '什么', '怎么', '为什么', '怎么样', '怎么样',
+        '好', '很', '太', '最', '更', '也', '还', '又', '但', '不过', '虽然', '因为', '所以', '如果', '那么',
+        '可以', '可能', '应该', '需要', '觉得', '感觉', '觉得', '看到', '听说', '知道', '了解', '发现', '发现',
+        '讨论', '聊天', '说', '讲', '问', '答', '回复', '发', '发消息', '消息', '群', '群里', '大家', '有人',
+        '时间', '今天', '昨天', '明天', '现在', '当时', '一直', '已经', '还是', '不过', '就是', '然后', '之后',
+        '上午', '下午', '晚上', '早上', '中午', '夜里', '凌晨', '点', '分', '秒',
+        '图片', '表情', '语音', '文件', '分享', '链接', '视频', '音频', '附件'
+    }
+
+    combined_text = ' '.join(seg_texts)
+    words = re.findall(r'[\w\u4e00-\u9fff]{2,8}', combined_text)
+    filtered_words = [w for w in words if w not in stopwords and len(w.strip()) >= 2 and not is_noise_token(w)]
+    word_freq = Counter(filtered_words)
+    candidates = [word for word, freq in word_freq.most_common(top_k * 2) if freq >= 2][:top_k]
+
+    return candidates
+
+
+def select_topic_segments(
+    seg_indices: List[int],
+    seg_vecs: np.ndarray,
+    segs: List[Segment],
+    max_samples: int = 8
+) -> List[int]:
+    """
+    改进的采样策略：
+    1. 时间锚点：最早/中间/最晚 (3段)
+    2. 中心代表：与centroid最相似的2-3段
+    3. 多样代表：与已选最不相似但仍在topic内的1-2段
+    """
+    if len(seg_indices) <= max_samples:
+        return seg_indices
+
+    # 确保按时间排序（保险起见）
+    seg_indices_sorted = sorted(seg_indices, key=lambda i: segs[i].start_ts)
+
+    # 计算topic centroid
+    topic_vecs = seg_vecs[seg_indices_sorted]
+    centroid = np.mean(topic_vecs, axis=0)
+    centroid = centroid / (np.linalg.norm(centroid) + 1e-12)
+
+    selected = []
+
+    # 1. 时间锚点（假设seg_indices按时间排序）
+    n = len(seg_indices)
+    selected.extend([
+        seg_indices[0],      # earliest
+        seg_indices[n // 2], # middle
+        seg_indices[-1]      # latest
+    ])
+
+    # 2. 中心代表：与centroid最相似的
+    similarities = topic_vecs @ centroid
+    # 排除已选择的
+    available_indices = [i for i in range(n) if seg_indices[i] not in selected]
+    if available_indices:
+        # 按相似度排序，取前2-3个
+        sorted_by_sim = sorted(available_indices, key=lambda i: similarities[i], reverse=True)
+        selected.extend([seg_indices[i] for i in sorted_by_sim[:3]])
+
+    # 3. 多样代表：与已选最不相似
+    if len(selected) < max_samples:
+        remaining_slots = max_samples - len(selected)
+        available_indices = [i for i in range(n) if seg_indices[i] not in selected]
+
+        if available_indices:
+            # 计算每个候选与已选集合的平均相似度，取最小的（最不相似）
+            selected_vecs = seg_vecs[selected]
+            avg_sims = []
+            for i in available_indices:
+                vec = seg_vecs[seg_indices[i]]
+                sims_to_selected = selected_vecs @ vec
+                avg_sim = float(np.mean(sims_to_selected))
+                avg_sims.append((i, avg_sim))
+
+            # 按平均相似度升序排序（最不相似在前）
+            avg_sims.sort(key=lambda x: x[1])
+            selected.extend([seg_indices[i] for i, _ in avg_sims[:remaining_slots]])
+
+    # 去重并返回
+    return list(dict.fromkeys(selected))[:max_samples]
+
+
+def extract_evidence_sentences(
+    seg: Segment,
+    utts: List[Utterance],
+    max_sentences: int = 2
+) -> List[str]:
+    """
+    从segment中提取信息量最高、事件性最强的1-2句作为证据。
+    加权：实体/专名/数字 + 动作词/冲突词
+    """
+    sentences = []
+
+    # 从segment的所有utterance中提取句子
+    for ui in seg.utter_idx:
+        utt = utts[ui]
+        # 清理文本
+        text = strip_role_markers(utt.text.replace('\n', ' ').strip())
+        if not text or is_low_info_text(text):
+            continue
+
+        # 按句子分割（简单按标点分割）
+        parts = re.split(r'([。！？.!?])', text)
+        for i in range(0, len(parts) - 1, 2):
+            sentence = (parts[i] + parts[i + 1]).strip()
+            if len(sentence) >= 5 and not is_low_info_text(sentence):
+                sentences.append(sentence)
+
+    if not sentences:
+        return ["(无明确内容)"]
+
+    # 实体/专名/数字关键词（加分项）
+    entity_patterns = [
+        r'\d+',  # 数字
+        r'[A-Za-z]{2,}',  # 英文单词
+        r'[\u4e00-\u9fff]{2,}[\u4e00-\u9fff]*',  # 中文词语
+    ]
+
+    # 动作词/冲突词（加分项）
+    action_words = [
+        '封禁', '裁员', '事故', '被骗', '收购', '背调', '爆炸', '翻车', '立场',
+        '讨论', '吐槽', '比较', '求助', '确认', '计划', '复盘', '辟谣', '争论', '推荐',
+        '询问', '回答', '分享', '转发', '更新', '进展', '发生', '发现', '发布', '宣布',
+        '开始', '结束', '完成', '失败', '成功', '决定', '选择', '拒绝', '同意', '反对'
+    ]
+
+    def enhanced_score(sentence: str) -> float:
+        base_score = info_score(sentence)
+
+        # 实体密度加分（每出现一个实体加0.1）
+        entity_bonus = 0
+        for pattern in entity_patterns:
+            matches = re.findall(pattern, sentence)
+            entity_bonus += len(matches) * 0.1
+
+        # 动作词加分（每出现一个动作词加0.2）
+        action_bonus = 0
+        for word in action_words:
+            if word in sentence:
+                action_bonus += 0.2
+
+        return base_score + entity_bonus + action_bonus
+
+    # 按增强评分排序
+    scored_sentences = [(s, enhanced_score(s)) for s in sentences]
+    scored_sentences.sort(key=lambda x: x[1], reverse=True)
+
+    # 返回top sentences
+    return [s for s, score in scored_sentences[:max_sentences] if score > 0]
+
+
+# ----------------------------
 # Topic labeling with DeepSeek-V3.2
 # ----------------------------
+def check_topic_label_quality(
+    title: str,
+    summary: str,
+    keywords: List[str],
+    topic_size_days: float = 0,
+    coherence_score: float = 1.0
+) -> Tuple[bool, str]:
+    """
+    检查生成的title和summary的质量。
+    关键词约束改为软约束（warning而非fail）。
+    返回 (is_good, reason)
+    """
+    warnings = []
+
+    # 软约束：检查title是否包含关键词（仅warning，不fail）
+    if keywords:
+        title_lower = title.lower()
+        has_keyword = any(kw.lower() in title_lower for kw in keywords)
+        if not has_keyword:
+            warnings.append(f"title未包含关键词候选（仅供参考）：{keywords}")
+
+    # 检查是否只包含结构词而缺少实体（过泛标题）
+    generic_patterns = [
+        '日常闲聊', '闲聊', '日常', '碎片', '碎片化',
+        '生活分享', '杂谈', '聊天', '话题讨论', '一些问题',
+        '问题讨论', '随便聊聊', '闲扯', '闲聊几句'
+    ]
+
+    # 如果title只包含结构词+泛词，没有具体实体，则判不合格
+    title_clean = title.replace('讨论', '').replace('关于', '').replace('围绕', '').replace('的', '').strip()
+    if title_clean in generic_patterns or len(title_clean) < 3:
+        return False, f"title过泛缺少具体实体：{title}"
+
+    # 检查summary是否包含动作词
+    action_words = ['讨论', '吐槽', '比较', '求助', '确认', '计划', '复盘', '辟谣', '争论', '推荐', '询问', '回答', '分享', '转发', '更新', '进展']
+    has_action = any(word in summary for word in action_words)
+
+    if not has_action:
+        return False, "summary缺少动作词"
+
+    # 检查title长度
+    if len(title) > 20:
+        return False, f"title过长：{len(title)}字符 > 20"
+
+    # 检查summary长度
+    if len(summary) > 70:
+        return False, f"summary过长：{len(summary)}字符 > 70"
+
+    # 软约束：长时间跨度的话题建议使用过渡模板（仅warning）
+    if topic_size_days > 14 and coherence_score < 0.8:
+        transition_patterns = ['从', '到', '转向', '围绕', '关于']
+        has_transition = any(pattern in title for pattern in transition_patterns)
+        if not has_transition:
+            warnings.append(f"长时间跨度话题({topic_size_days:.1f}天)可考虑使用过渡模板")
+
+    if warnings:
+        return True, f"质量良好，但有建议：{'；'.join(warnings)}"
+
+    return True, "质量良好"
+
+
 def generate_topic_labels(
     segs: List[Segment],
     labels: np.ndarray,
     utts: List[Utterance],
+    seg_vecs: np.ndarray,
+    seg_texts: List[str],
     api_key: str,
-    max_topics: int = 50,
-    max_samples_per_topic: int = 5,
+    max_topics: int = 114514,
+    max_samples_per_topic: int = 8,
+    enable_quality_check: bool = True,
+    max_retries: int = 1,
 ) -> Dict[int, Dict[str, str]]:
     """
     使用 DeepSeek-V3.2 为每个 topic 生成标题和摘要。
@@ -1858,77 +2316,159 @@ def generate_topic_labels(
     topic_labels = {}
 
     for t_idx, tid in enumerate(topics):
-        # 优化采样逻辑：
-        # 对于长时间跨度的topic（如 Topic 40），只取前5个segment会导致只看到了月初的讨论
-        # 应该进行“均匀采样”，覆盖整个时间轴
+        # 改进的采样策略：时间锚点 + 中心代表 + 多样代表
         all_seg_indices = topic_to_segs[tid]
-        n_segs = len(all_seg_indices)
-        
-        if n_segs <= max_samples_per_topic:
-            seg_indices = all_seg_indices
-        else:
-            # 均匀间隔采样
-            step = n_segs / max_samples_per_topic
-            seg_indices = [all_seg_indices[int(i * step)] for i in range(max_samples_per_topic)]
+        seg_indices = select_topic_segments(all_seg_indices, seg_vecs, segs, max_samples_per_topic)
 
-        # 构造示例文本
-        examples = []
+        # 提取关键词候选和梗候选
+        topic_seg_texts = [seg_texts[si] for si in seg_indices if si < len(seg_texts)]
+
+        # 从证据句子中提取关键词（实体优先）
+        all_evidence_sentences = []
         for si in seg_indices:
             seg = segs[si]
-            # 取更多上下文：前5个utterance而不是3个，增加信息量
-            sample_utts = [utts[ui].text for ui in seg.utter_idx[:5]]
-            examples.append("\n".join(sample_utts))
+            evidence = extract_evidence_sentences(seg, utts, max_sentences=2)
+            all_evidence_sentences.extend(evidence)
+
+        keywords = extract_topic_keywords(topic_seg_texts, evidence_sentences=all_evidence_sentences, top_k=8)
+        memes = extract_topic_memes(topic_seg_texts, top_k=3)
+
+        # 构造示例文本：压缩文本 + 证据句（控制段落数量而非字符截断）
+        examples = []
+        max_segments_for_input = min(10, len(seg_indices))  # 最多10段，避免输入过长
+        selected_seg_indices = seg_indices[:max_segments_for_input]
+
+        for si in selected_seg_indices:
+            seg = segs[si]
+
+            # 压缩文本（限制每段长度）
+            compressed = seg_texts[si] if si < len(seg_texts) else build_segment_text(utts, seg.utter_idx, max_chars=400)
+            compressed = compressed[:400] + ("..." if len(compressed) > 400 else "")
+
+            # 证据句
+            evidence_sentences = extract_evidence_sentences(seg, utts, max_sentences=2)
+            evidence = " | ".join(evidence_sentences)
+
+            # 组合格式
+            example = f"""压缩内容：{compressed}
+
+关键证据：{evidence}"""
+            examples.append(example)
 
         combined_text = "\n\n---\n\n".join(examples)
 
-        prompt = f"""你是一个群聊话题分析专家。以下是同一个话题下的几段群聊对话样本（已脱敏）：
+        # 关键词和梗提示
+        keyword_hint = f"关键词候选：{' / '.join(keywords)}" if keywords else ""
+        meme_hint = f"梗候选：{' / '.join(memes)}" if memes else ""
 
-{combined_text[:3000]}
+        # 使用system + user消息格式
+        system_prompt = """你是一个群聊话题分析专家。
 
-请分析这些对话，生成：
-1. 一个简短的话题标题（不超过15字，如"讨论小米SU7发布会"）
-2. 一句话摘要（不超过50字，概括这个话题的核心内容，需涵盖样本中出现的不同时间段的关键点）
+硬约束：
+- title必须≤17字，包含具体实体/事件，不可使用"日常闲聊/碎片化讨论/生活分享/杂谈"等空泛词汇
+- summary必须≤60字，包含至少一个动作词（如讨论/吐槽/比较/求助/确认/计划/复盘/辟谣/争论/推荐）
+- 先选择1-2个最像主体事件的段落作为主要依据，再写title/summary
+- summary末尾可选择用括号点一个梗，如（#xxx#）或（"xxx"），但不能抢主线
+- 输出必须是严格JSON格式
 
-输出格式（严格JSON）：
-{{
-  "title": "话题标题",
-  "summary": "一句话摘要"
-}}
+软提示：
+- 关键词候选仅供参考，可帮助识别主题实体；明显噪声/ID/字段名请忽略
+- 如话题跨度较长且主题有漂移，可考虑"从A到B"或"围绕A与B"等过渡模板
+
+允许的标题模板：
+- 单事件："[实体]相关讨论"
+- 对比类："A与B对比"
+- 过程类："A进展更新"
+- 争议类："围绕A的争论"
 """
 
-        try:
-            messages = [{"role": "user", "content": prompt}]
-            completion = client.chat.completions.create(
-                model="deepseek-v3.2",
-                messages=messages,
-                extra_body={"enable_thinking": False},  # 不需要思考过程，加快速度
-                temperature=0.3,
-            )
+        user_prompt = f"""以下是同一个话题下的群聊对话样本（已脱敏）：
 
-            response_text = completion.choices[0].message.content.strip()
+{combined_text}
 
-            # 尝试解析 JSON
-            # 先清理可能的 markdown 代码块
-            if "```json" in response_text:
-                response_text = (
-                    response_text.split("```json")[1].split("```")[0].strip()
+{keyword_hint}
+{meme_hint}
+
+请生成title和summary。"""
+
+        # 计算topic的时间跨度和内聚度（用于质量检查）
+        topic_seg_indices = topic_to_segs[tid]
+        if topic_seg_indices:
+            start_times = [segs[i].start_ts for i in topic_seg_indices]
+            end_times = [segs[i].end_ts for i in topic_seg_indices]
+            topic_span_days = (max(end_times) - min(start_times)).total_seconds() / 86400
+
+            # 简单内聚度估算（centroid相似度）
+            topic_vecs = seg_vecs[topic_seg_indices]
+            if len(topic_vecs) > 1:
+                centroid = np.mean(topic_vecs, axis=0)
+                centroid = centroid / (np.linalg.norm(centroid) + 1e-12)
+                similarities = topic_vecs @ centroid
+                coherence = float(np.mean(similarities))
+            else:
+                coherence = 1.0
+        else:
+            topic_span_days = 0
+            coherence = 1.0
+
+        success = False
+        for retry in range(max_retries + 1):
+            try:
+                # 降低温度进行重试
+                temp = 0.3 if retry == 0 else max(0.1, 0.3 - retry * 0.1)
+
+                messages = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ]
+                completion = client.chat.completions.create(
+                    model="deepseek-v3.2",
+                    messages=messages,
+                    extra_body={"enable_thinking": False},
+                    temperature=temp,
                 )
-            elif "```" in response_text:
-                response_text = response_text.split("```")[1].split("```")[0].strip()
 
-            result = json.loads(response_text)
-            topic_labels[tid] = {
-                "title": result.get("title", f"Topic {tid}"),
-                "summary": result.get("summary", ""),
-            }
-            print(f"  Topic {tid}: {topic_labels[tid]['title']}")
+                response_text = completion.choices[0].message.content.strip()
 
-        except Exception as e:
-            print(f"  Topic {tid}: [ERROR] {e}")
-            topic_labels[tid] = {
-                "title": f"Topic {tid}",
-                "summary": "",
-            }
+                # 尝试解析 JSON
+                # 先清理可能的 markdown 代码块
+                if "```json" in response_text:
+                    response_text = (
+                        response_text.split("```json")[1].split("```")[0].strip()
+                    )
+                elif "```" in response_text:
+                    response_text = response_text.split("```")[1].split("```")[0].strip()
+
+                result = json.loads(response_text)
+                title = result.get("title", f"Topic {tid}")
+                summary = result.get("summary", "")
+
+                # 质量检查
+                if enable_quality_check:
+                    is_good, reason = check_topic_label_quality(
+                        title, summary, keywords, topic_span_days, coherence
+                    )
+                    if not is_good:
+                        if retry < max_retries:
+                            print(f"  Topic {tid}: [重试 {retry + 1}/{max_retries}] {reason}")
+                            continue
+                        else:
+                            print(f"  Topic {tid}: [质量不佳] {reason}，仍使用结果")
+
+                topic_labels[tid] = {"title": title, "summary": summary}
+                print(f"  Topic {tid}: {title}")
+                break
+
+            except Exception as e:
+                if retry < max_retries:
+                    print(f"  Topic {tid}: [重试 {retry + 1}/{max_retries}] API错误: {e}")
+                    continue
+                else:
+                    print(f"  Topic {tid}: [ERROR] {e}")
+                    topic_labels[tid] = {
+                        "title": f"Topic {tid}",
+                        "summary": "",
+                    }
 
         # 避免API限流
         time.sleep(0.5)
@@ -2453,6 +2993,7 @@ def main(argv: Optional[List[str]] = None):
             seg_vecs=seg_vecs,
             labels=labels,
             segs=segs,
+            seg_texts=seg_texts,
             rerank_model=args.rerank_model,
             candidate_cos=args.candidate_cos,
             topk_candidates=args.topk_candidates,
@@ -2521,6 +3062,8 @@ def main(argv: Optional[List[str]] = None):
             segs=segs,
             labels=labels,
             utts=utts,
+            seg_vecs=seg_vecs,
+            seg_texts=seg_texts,
             api_key=args.api_key,
             max_topics=args.max_label_topics,
         )

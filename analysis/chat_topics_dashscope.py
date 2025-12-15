@@ -2412,7 +2412,8 @@ def generate_topic_labels(
             coherence = 1.0
 
         success = False
-        for retry in range(max_retries + 1):
+        retry = 0
+        while not success:
             try:
                 # 降低温度进行重试
                 temp = 0.3 if retry == 0 else max(0.1, 0.3 - retry * 0.1)
@@ -2451,17 +2452,24 @@ def generate_topic_labels(
                     if not is_good:
                         if retry < max_retries:
                             print(f"  Topic {tid}: [重试 {retry + 1}/{max_retries}] {reason}")
+                            retry += 1
                             continue
                         else:
                             print(f"  Topic {tid}: [质量不佳] {reason}，仍使用结果")
 
                 topic_labels[tid] = {"title": title, "summary": summary}
                 print(f"  Topic {tid}: {title}")
-                break
+                success = True
 
+            except json.JSONDecodeError:
+                # JSON parsing failed, retry infinitely
+                print(f"  Topic {tid}: [JSON解析失败，重试]")
+                retry += 1
+                continue
             except Exception as e:
                 if retry < max_retries:
                     print(f"  Topic {tid}: [重试 {retry + 1}/{max_retries}] API错误: {e}")
+                    retry += 1
                     continue
                 else:
                     print(f"  Topic {tid}: [ERROR] {e}")
@@ -2469,6 +2477,7 @@ def generate_topic_labels(
                         "title": f"Topic {tid}",
                         "summary": "",
                     }
+                    success = True
 
         # 避免API限流
         time.sleep(0.5)
@@ -2802,7 +2811,7 @@ def main(argv: Optional[List[str]] = None):
         "--no-labels", action="store_true", help="禁用自动标签生成（节省API调用）"
     )
     ap.add_argument(
-        "--max-label-topics", type=int, default=50, help="最多为多少个topic生成标签"
+        "--max-label-topics", type=int, default=114514, help="最多为多少个topic生成标签"
     )
 
     args = ap.parse_args(argv)

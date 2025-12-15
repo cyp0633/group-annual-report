@@ -112,7 +112,7 @@ def main():
     ap.add_argument(
         "--model",
         default=None,
-        help="Model name (or set OPENAI_MODEL, default: deepseek-v3.2)",
+        help="Model name (or set OPENAI_MODEL, default: Moonshot-Kimi-K2-Instruct)",
     )
     ap.add_argument(
         "--rate-limit-delay",

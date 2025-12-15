@@ -89,20 +89,13 @@ def build_timeline(
 
 def build_users(
     user_stats: Dict[int, Dict[str, Any]],
-    awards_path: str = None,
 ) -> Dict[str, Any]:
-    """Build users.json, optionally merging LLM awards."""
+    """Build users.json."""
     users = {}
-    awards = {}
-    if awards_path and Path(awards_path).exists():
-        with open(awards_path, "r", encoding="utf-8") as f:
-            awards_list = json.load(f)
-            awards = {a["user_id"]: a for a in awards_list}
 
     for user_id, stats in user_stats.items():
         users[str(user_id)] = {
             **stats,
-            "award": awards.get(user_id),
         }
 
     return users
@@ -143,11 +136,6 @@ def main():
         "--topics",
         default="analysis/out_topics/topic_stats.json",
         help="Path to topic_stats.json",
-    )
-    ap.add_argument(
-        "--awards",
-        default="analysis/out_frontend/users_awards.json",
-        help="Path to users_awards.json (optional)",
     )
     ap.add_argument(
         "--topic-labels",
@@ -258,7 +246,7 @@ def main():
     timeline = build_timeline(enriched_topics)
     write_json(f"{args.out}/timeline.json", timeline)
 
-    users = build_users(user_stats, args.awards)
+    users = build_users(user_stats)
     write_json(f"{args.out}/users.json", users)
 
     write_json(f"{args.out}/graph_data.json", graph_data)

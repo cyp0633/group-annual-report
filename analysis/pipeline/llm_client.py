@@ -20,11 +20,16 @@ class LLMClient:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
-        model: str = "deepseek-v3.2",
+        model: str = "Moonshot-Kimi-K2-Instruct",
         max_retries: int = 3,
         retry_delay: float = 1.0,
         rate_limit_delay: float = 0.1,
     ):
+        # Allow CLI args to pass None; fall back to sensible defaults
+        max_retries = max_retries if max_retries is not None else 3
+        retry_delay = retry_delay if retry_delay is not None else 1.0
+        rate_limit_delay = rate_limit_delay if rate_limit_delay is not None else 0.1
+
         # Check for DashScope API key first
         dashscope_key = os.environ.get("DASHSCOPE_API_KEY", "")
         if dashscope_key and not api_key:
@@ -39,7 +44,7 @@ class LLMClient:
             self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
             self.base_url = base_url or os.environ.get("OPENAI_BASE_URL", None)
 
-        self.model = model or os.environ.get("OPENAI_MODEL", "deepseek-v3.2")
+        self.model = model or os.environ.get("OPENAI_MODEL", "Moonshot-Kimi-K2-Instruct")
         self.max_retries = max_retries
         self.retry_delay = retry_delay
         self.rate_limit_delay = rate_limit_delay
@@ -136,4 +141,3 @@ class LLMClient:
             return json.loads(response)
         except json.JSONDecodeError as e:
             raise ValueError(f"Failed to parse JSON response: {e}\nResponse: {response}")
-

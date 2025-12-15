@@ -411,7 +411,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         </div>
       )
     },
-    // Slide 8: Award & Summary
+    // Slide 8: Summary
     {
       bg: "bg-black",
       content: (
@@ -442,14 +442,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                    </div>
                 </div>
 
-                {user.award && (
-                  <div className="mb-8">
-                     <div className="text-sm text-gray-400 mb-2">年度称号</div>
-                     <div className="text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500 transform -rotate-1">
-                       {user.award.title}
-                     </div>
-                  </div>
-                )}
+
 
                 <div className="grid grid-cols-2 gap-4 mb-6 text-left">
                    <div className="bg-white/5 p-3 rounded-lg">
@@ -462,11 +455,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                    </div>
                 </div>
 
-                {user.award && (
-                  <div className="text-sm text-gray-300 italic border-t border-white/10 pt-4">
-                    "{user.award.comment}"
-                  </div>
-                )}
+
                 
                 <div className="mt-6 flex justify-center">
                    {/* QR Code Placeholder */}

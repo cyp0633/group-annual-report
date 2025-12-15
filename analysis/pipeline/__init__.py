@@ -4,7 +4,7 @@ Pipeline module for processing chat topics and generating frontend data.
 This module provides utilities to:
 - Enrich messages with topic/segment labels
 - Compute statistics and social graphs
-- Generate LLM-based awards and topic labels
+- Generate LLM-based topic labels
 - Build frontend-ready JSON files
 """
 

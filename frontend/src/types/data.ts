@@ -25,18 +25,11 @@ export interface Topic {
   keywords?: Record<string, number>;
 }
 
-export interface UserAward {
-  user_id: number;
-  title: string;
-  comment: string;
-}
-
 export interface UserStats {
   message_count: number;
   topic_participation_count: number;
   reply_received_count: number;
   longest_gap_break?: number;
-  award?: UserAward;
 }
 
 export interface User {
@@ -99,7 +92,6 @@ export interface UserMap {
     topic_participation_count: number;
     reply_received_count: number;
     longest_gap_break?: number;
-    award?: UserAward;
   };
 }
 

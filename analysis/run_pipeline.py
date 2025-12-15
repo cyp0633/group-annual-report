@@ -116,7 +116,6 @@ def build_frontend_assets(
     enriched_path: Path,
     segments_path: Path,
     topics_path: Path,
-    awards_path: Path,
     topic_labels_path: Path,
     out_dir: Path,
     revival_gap_hours: float = 24.0,
@@ -205,7 +204,7 @@ def build_frontend_assets(
     written.append(timeline_path)
 
     users_path = out_dir / "users.json"
-    write_json(str(users_path), build_users(user_stats, str(awards_path)))
+    write_json(str(users_path), build_users(user_stats))
     written.append(users_path)
 
     graph_path = out_dir / "graph_data.json"
@@ -290,11 +289,6 @@ def main() -> None:
         help="Output path for enriched_messages.jsonl",
     )
     ap.add_argument(
-        "--awards",
-        default="analysis/out_frontend/users_awards.json",
-        help="Path to users_awards.json (optional merge)",
-    )
-    ap.add_argument(
         "--topic-labels",
         default="analysis/out_frontend/topics_labels_extra.json",
         help="Path to topics_labels_extra.json (optional merge)",
@@ -366,7 +360,6 @@ def main() -> None:
     segments_path = Path(args.segments)
     topics_path = Path(args.topics)
     enriched_path = Path(args.enriched)
-    awards_path = Path(args.awards)
     topic_labels_path = Path(args.topic_labels)
     out_dir = Path(args.out)
     front_data_dir = Path(args.front_data_dir)
@@ -380,7 +373,6 @@ def main() -> None:
     print(f"    enriched out:  {enriched_path}")
     print(f"    frontend out:  {out_dir}")
     print(f"    copy target:   {front_data_dir}")
-    print(f"    awards merge:  {awards_path} (if exists)")
     print(f"    topic labels:  {topic_labels_path} (if exists)")
 
     if not args.yes and not confirm("Continue with these settings?"):
@@ -422,7 +414,6 @@ def main() -> None:
         enriched_path=enriched_path,
         segments_path=segments_path,
         topics_path=topics_path,
-        awards_path=awards_path,
         topic_labels_path=topic_labels_path,
         out_dir=out_dir,
         revival_gap_hours=args.revival_gap_hours,

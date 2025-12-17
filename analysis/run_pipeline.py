@@ -51,6 +51,7 @@ from analysis.pipeline.stats import (
     compute_user_stats,
     enrich_topics,
 )
+from analysis.pipeline.wordclouds import compute_wordcloud_data
 
 
 REQUIRED_FILES = [
@@ -68,6 +69,9 @@ REQUIRED_FILES = [
     "topic_loyalty.json",
     "achievements.json",
     "user_activity_metrics.json",
+    "media_stats.json",
+    "wordcloud_monthly.json",
+    "wordcloud_user_yearly.json",
 ]
 
 
@@ -166,6 +170,11 @@ def build_frontend_assets(
         keywords_topk=keywords_topk,
         stopwords_path=str(stopwords_path) if stopwords_path else None,
     )
+
+    monthly_wordcloud, user_wordcloud_yearly = compute_wordcloud_data(
+        enriched_messages,
+        stopwords_path=str(stopwords_path) if stopwords_path else None,
+    )
     
     # Compute new metrics
     user_messaging_style = compute_user_messaging_style(
@@ -233,6 +242,14 @@ def build_frontend_assets(
     topic_keywords_str = {str(k): v for k, v in topic_keywords.items()}
     write_json(str(topic_keywords_path), topic_keywords_str)
     written.append(topic_keywords_path)
+
+    monthly_wordcloud_path = out_dir / "wordcloud_monthly.json"
+    write_json(str(monthly_wordcloud_path), monthly_wordcloud)
+    written.append(monthly_wordcloud_path)
+
+    user_wordcloud_yearly_path = out_dir / "wordcloud_user_yearly.json"
+    write_json(str(user_wordcloud_yearly_path), user_wordcloud_yearly)
+    written.append(user_wordcloud_yearly_path)
     
     # Write new metric files
     user_messaging_style_path = out_dir / "user_messaging_style.json"
@@ -434,4 +451,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

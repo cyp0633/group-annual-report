@@ -5,11 +5,12 @@ import TimelineItem from '../components/TimelineItem';
 import StreamgraphNavigator from '../components/viz/StreamgraphNavigator';
 import TopicDetailModal from '../components/TopicDetailModal';
 import YearCalendarHeatmap from '../components/viz/YearCalendarHeatmap';
+import WordCloudCanvas from '../components/viz/WordCloudCanvas';
 import type { Topic } from '../types/data';
 import { ChevronDown } from 'lucide-react';
 
 const Timeline: React.FC = () => {
-  const { timeline, users, isLoading, globalStats, loadGlobalStats } = useData();
+  const { timeline, users, isLoading, globalStats, loadGlobalStats, monthlyWordcloud, loadMonthlyWordcloud } = useData();
   const [expandedMonths, setExpandedMonths] = useState<Record<string, boolean>>({});
   const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
   const [filteredDate, setFilteredDate] = useState<string | null>(null);
@@ -20,7 +21,8 @@ const Timeline: React.FC = () => {
   // Load global stats
   useEffect(() => {
     loadGlobalStats();
-  }, [loadGlobalStats]);
+    loadMonthlyWordcloud();
+  }, [loadGlobalStats, loadMonthlyWordcloud]);
 
   // Handle URL Query Params
   useEffect(() => {
@@ -85,6 +87,14 @@ const Timeline: React.FC = () => {
 
   if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center">Loading History...</div>;
 
+  const monthLabelToId = (label: string) => {
+    const m = label.match(/^(\d{4})年(\d{1,2})月$/);
+    if (!m) return null;
+    const year = m[1];
+    const month = String(Number(m[2])).padStart(2, '0');
+    return `${year}-${month}`;
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-white font-sans selection:bg-cyan-500/30">
       {/* Navbar */}
@@ -141,6 +151,8 @@ const Timeline: React.FC = () => {
             const majorTopics = topics.filter(isMajorTopic);
             const minorTopics = topics.filter(t => !isMajorTopic(t));
             const isExpanded = expandedMonths[month];
+            const monthId = monthLabelToId(month);
+            const cloudItems = monthId ? monthlyWordcloud?.[monthId] : null;
             
             const displayTopics = (majorTopics.length > 0) ? majorTopics : topics.slice(0, 3);
             const hiddenCount = topics.length - displayTopics.length;
@@ -163,6 +175,19 @@ const Timeline: React.FC = () => {
 
                 {/* Items */}
                 <div className="space-y-8 pl-16">
+                  {cloudItems && cloudItems.length > 0 && (
+                    <div className="relative">
+                      <div className="absolute left-[-41px] top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.5)] z-10" />
+                      <div className="border rounded-2xl bg-white/5 border-white/10 p-6 backdrop-blur-sm">
+                        <div className="flex items-center justify-between gap-4 mb-4">
+                          <div className="text-sm font-mono text-purple-300 bg-purple-950/30 px-2 py-1 rounded">
+                            本月词云
+                          </div>
+                        </div>
+                        <WordCloudCanvas items={cloudItems} seed={`month:${monthId}`} />
+                      </div>
+                    </div>
+                  )}
                   {displayTopics.map((topic, idx) => (
                     <TimelineItem 
                       key={topic.topic_id} 

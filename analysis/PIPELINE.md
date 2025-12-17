@@ -105,7 +105,9 @@ python -m analysis.pipeline.build_frontend_data \
 - `topic_loyalty.json`: 用户话题忠诚度（专注度评分、主导话题等）
 - `achievements.json`: 成就统计（夜猫子、快速回复者、话题复燃者等）
 - `user_activity_metrics.json`: 用户活跃度综合评分
-- `media_stats.json`: **[新增]** 多媒体统计（语音/分享/文件）
+- `media_stats.json`: 多媒体统计（语音/分享/文件）
+- `wordcloud_monthly.json`: 全群每月词云（用于时间轴每月开头展示）
+- `wordcloud_user_yearly.json`: 每人年度词云（用于个人报告展示）
 
 ## 步骤 3: LLM 跑批（可选）
 
@@ -412,4 +414,3 @@ A: 这是噪声 topic，表示聚类未归类的片段。在统计和可视化�
 - 消息打标：O(n + m)，n 为消息数，m 为 segment 数
 - 统计计算：O(n)，单次遍历消息
 - LLM 跑批：受 API 速率限制，建议使用 `--resume` 支持中断续跑
-

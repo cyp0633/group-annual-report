@@ -214,3 +214,11 @@ export interface UserMediaData {
   };
   awards: string[];
 }
+
+export interface WordCloudItem {
+  term: string;
+  count: number;
+}
+
+export type MonthlyWordCloudMap = Record<string, WordCloudItem[]>;
+export type YearlyUserWordCloudMap = Record<string, WordCloudItem[]>;

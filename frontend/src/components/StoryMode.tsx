@@ -7,6 +7,7 @@ import MetricCard from './viz/MetricCard';
 import RadarChart from './viz/RadarChart';
 import BingoGrid from './viz/BingoGrid';
 import QuoteCard from './viz/QuoteCard';
+import WordCloudCanvas from './viz/WordCloudCanvas';
 
 interface StoryModeProps {
   user: any; // Use any to bypass inconsistent type definitions between User and UserMap value
@@ -41,10 +42,12 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     userMessagingStyle,
     socialCentrality,
     topicLoyalty,
+    userWordcloudYearly,
     loadUserPersona,
     loadUserMessagingStyle,
     loadSocialCentrality,
     loadTopicLoyalty,
+    loadUserWordcloudYearly,
   } = useData();
 
   useEffect(() => {
@@ -52,12 +55,14 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     loadUserMessagingStyle();
     loadSocialCentrality();
     loadTopicLoyalty();
+    loadUserWordcloudYearly();
   }, []);
 
   const persona = userPersona?.[user.user_id];
   const messagingStyle = userMessagingStyle?.[user.user_id];
   const centrality = socialCentrality?.[user.user_id];
   const loyalty = topicLoyalty?.[user.user_id];
+  const wordcloud = userWordcloudYearly?.[String(user.user_id)] || null;
 
   // --- Derived Stats ---
   const stats = useMemo(() => {
@@ -198,7 +203,36 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         </div>
       )
     },
-    // Slide 3: Topics (Enhanced)
+    // Slide 3: Word Cloud (NEW)
+    {
+      bg: "bg-gradient-to-br from-slate-900 to-purple-950",
+      content: (
+        <div className="flex flex-col items-center justify-center h-full text-center p-8">
+          <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">你的年度词云</h3>
+          {wordcloud && wordcloud.length > 0 ? (
+            <div className="w-full max-w-2xl">
+              <div className="bg-white/5 border border-white/10 rounded-3xl p-6 backdrop-blur-sm">
+                <WordCloudCanvas items={wordcloud} seed={`user:${user.user_id}`} height={280} />
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {wordcloud.slice(0, 10).map(w => (
+                    <span
+                      key={w.term}
+                      className="text-xs font-mono text-cyan-200/80 bg-black/40 border border-white/10 px-2 py-1 rounded-full"
+                      title={`${w.count}`}
+                    >
+                      {w.term}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-gray-400">暂无足够文本生成词云</p>
+          )}
+        </div>
+      )
+    },
+    // Slide 4: Topics (Enhanced)
     {
       bg: "bg-gradient-to-br from-purple-900 to-black",
       content: (
@@ -706,4 +740,3 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
 };
 
 export default StoryMode;
-

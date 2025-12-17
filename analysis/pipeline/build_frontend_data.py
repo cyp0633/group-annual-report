@@ -19,6 +19,7 @@ from .io import (
     write_json,
 )
 from .keywords import compute_topic_keywords
+from .wordclouds import compute_wordcloud_data
 from .stats import (
     build_social_graph,
     compute_achievement_counts,
@@ -171,6 +172,18 @@ def main():
         default=None,
         help="Path to stopwords file (optional)",
     )
+    ap.add_argument(
+        "--monthly-wordcloud-topk",
+        type=int,
+        default=80,
+        help="Top K terms for each monthly group wordcloud (default: 80)",
+    )
+    ap.add_argument(
+        "--yearly-user-wordcloud-topk",
+        type=int,
+        default=60,
+        help="Top K terms for each user's yearly wordcloud (default: 60)",
+    )
 
     args = ap.parse_args()
 
@@ -213,6 +226,13 @@ def main():
         min_messages_for_keywords=args.min_messages_for_keywords,
         keywords_topk=args.keywords_topk,
         stopwords_path=args.stopwords_path,
+    )
+
+    monthly_wordcloud, user_wordcloud_yearly = compute_wordcloud_data(
+        enriched_messages,
+        stopwords_path=args.stopwords_path,
+        monthly_topk=args.monthly_wordcloud_topk,
+        yearly_user_topk=args.yearly_user_wordcloud_topk,
     )
     
     # Compute new metrics
@@ -275,6 +295,9 @@ def main():
     # Convert topic_keywords to string-keyed dict
     topic_keywords_str = {str(k): v for k, v in topic_keywords.items()}
     write_json(f"{args.out}/topic_keywords.json", topic_keywords_str)
+
+    write_json(f"{args.out}/wordcloud_monthly.json", monthly_wordcloud)
+    write_json(f"{args.out}/wordcloud_user_yearly.json", user_wordcloud_yearly)
     
     # Write new metric files
     user_messaging_style_str = {str(k): v for k, v in user_messaging_style.items()}
@@ -305,6 +328,8 @@ def main():
     print("    - topic_metrics_extra.json")
     print("    - user_persona.json")
     print("    - topic_keywords.json")
+    print("    - wordcloud_monthly.json")
+    print("    - wordcloud_user_yearly.json")
     print("    - user_messaging_style.json")
     print("    - social_centrality.json")
     print("    - topic_loyalty.json")
@@ -315,4 +340,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

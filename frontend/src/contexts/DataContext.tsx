@@ -11,7 +11,9 @@ import type {
   Centrality,
   TopicLoyalty,
   AchievementStats,
-  MediaStats
+  MediaStats,
+  MonthlyWordCloudMap,
+  YearlyUserWordCloudMap
 } from '../types/data';
 
 interface DataContextType {
@@ -28,6 +30,8 @@ interface DataContextType {
   achievements: AchievementStats | null;
   topicKeywords: Record<string, string[]> | null;
   mediaStats: MediaStats | null;
+  monthlyWordcloud: MonthlyWordCloudMap | null;
+  userWordcloudYearly: YearlyUserWordCloudMap | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
@@ -40,6 +44,8 @@ interface DataContextType {
   loadAchievements: () => Promise<void>;
   loadTopicKeywords: () => Promise<void>;
   loadMediaStats: () => Promise<void>;
+  loadMonthlyWordcloud: () => Promise<void>;
+  loadUserWordcloudYearly: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -58,6 +64,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [achievements, setAchievements] = useState<AchievementStats | null>(null);
   const [topicKeywords, setTopicKeywords] = useState<Record<string, string[]> | null>(null);
   const [mediaStats, setMediaStats] = useState<MediaStats | null>(null);
+  const [monthlyWordcloud, setMonthlyWordcloud] = useState<MonthlyWordCloudMap | null>(null);
+  const [userWordcloudYearly, setUserWordcloudYearly] = useState<YearlyUserWordCloudMap | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -233,12 +241,38 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loadMonthlyWordcloud = async () => {
+    if (monthlyWordcloud) return;
+    try {
+      const res = await fetch('/data/wordcloud_monthly.json');
+      if (res.ok) {
+        const data = await res.json();
+        setMonthlyWordcloud(data);
+      }
+    } catch (err) {
+      console.error("Failed to load monthly wordcloud", err);
+    }
+  };
+
+  const loadUserWordcloudYearly = async () => {
+    if (userWordcloudYearly) return;
+    try {
+      const res = await fetch('/data/wordcloud_user_yearly.json');
+      if (res.ok) {
+        const data = await res.json();
+        setUserWordcloudYearly(data);
+      }
+    } catch (err) {
+      console.error("Failed to load yearly user wordcloud", err);
+    }
+  };
+
   return (
-    <DataContext.Provider value={{ 
-      meta, 
-      timeline, 
-      users, 
-      graphData, 
+    <DataContext.Provider value={{
+      meta,
+      timeline,
+      users,
+      graphData,
       globalStats,
       topicMetricsExtra,
       userPersona,
@@ -248,8 +282,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       achievements,
       topicKeywords,
       mediaStats,
-      isLoading, 
-      error, 
+      monthlyWordcloud,
+      userWordcloudYearly,
+      isLoading,
+      error,
       loadGraphData,
       loadGlobalStats,
       loadTopicMetricsExtra,
@@ -260,6 +296,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadAchievements,
       loadTopicKeywords,
       loadMediaStats,
+      loadMonthlyWordcloud,
+      loadUserWordcloudYearly,
     }}>
       {children}
     </DataContext.Provider>
@@ -267,4 +305,3 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 };
 
 export const useData = () => useContext(DataContext);
-

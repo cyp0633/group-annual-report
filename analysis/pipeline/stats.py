@@ -8,8 +8,22 @@ Compute statistics: topic enrichment, user stats, and social graph.
 from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Any, Dict, List, Tuple
+import re
 
 from .io import parse_ts
+
+
+# Count message length in a mixed-language context: CJK by character, Latin by word
+_CJK_CHAR_PATTERN = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]")
+_LATIN_WORD_PATTERN = re.compile(r"[A-Za-z]+")
+
+
+def count_mixed_length(text: str) -> int:
+    if not text:
+        return 0
+    cjk_chars = _CJK_CHAR_PATTERN.findall(text)
+    latin_words = _LATIN_WORD_PATTERN.findall(text)
+    return len(cjk_chars) + len(latin_words)
 
 
 def enrich_topics(
@@ -674,7 +688,6 @@ def compute_user_messaging_style(
     - max_consecutive_messages
     - chronotype_hour, chronotype_label
     """
-    import re
     import statistics
     
     # Emoji regex pattern
@@ -709,14 +722,13 @@ def compute_user_messaging_style(
         # Sort messages by timestamp
         sorted_msgs = sorted(msgs, key=lambda m: m.get("timestamp", ""))
         
-        # Message length
-        word_counts = []
+        # Message length (CJK counts as characters, Latin counts as words)
+        msg_length_counts = []
         for msg in sorted_msgs:
             content = msg.get("content", "")
             if content:
-                words = content.split()
-                word_counts.append(len(words))
-        avg_length = statistics.mean(word_counts) if word_counts else 0
+                msg_length_counts.append(count_mixed_length(content))
+        avg_length = statistics.mean(msg_length_counts) if msg_length_counts else 0
         
         # Emoji analysis
         emoji_count = 0

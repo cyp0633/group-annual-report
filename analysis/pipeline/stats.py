@@ -1141,22 +1141,85 @@ def compute_media_stats(
         "file": {"count": 0, "total_size": 0, "types": [], "filenames": []},
     })
     
-    def extract_platform(app_msg: str) -> str:
-        """从 app_msg 提取平台信息"""
+    def _detect_source_from_url(url: str) -> str:
+        if not url:
+            return ""
+        try:
+            host = urlsplit(url).netloc.lower()
+        except Exception:
+            return ""
+
+        mapping = {
+            "bilibili.com": "bilibili",
+            "b23.tv": "bilibili",
+            "xhslink.com": "xiaohongshu",
+            "xiaohongshu.com": "xiaohongshu",
+            "weibo.com": "weibo",
+            "weibocn.com": "weibo",
+            "m.weibo.cn": "weibo",
+            "weico.cc": "weibo",
+            "douyin.com": "douyin",
+            "iesdouyin.com": "douyin",
+            "tiktok.com": "tiktok",
+            "acfun.cn": "acfun",
+            "youtube.com": "youtube",
+            "youtu.be": "youtube",
+            "zhihu.com": "zhihu",
+            "x.com": "twitter",
+            "twitter.com": "twitter",
+            "mp.weixin.qq.com": "wechat_mp",
+            "qq.com": "qq",
+        }
+
+        for domain, name in mapping.items():
+            if host.endswith(domain):
+                return name
+        return ""
+
+    def extract_platform(share_data: Dict) -> str:
+        """从 share_data 提取平台信息"""
+        if not share_data:
+            return "other"
+
+        source_hint = share_data.get("source")
+        if source_hint:
+            return source_hint
+
+        app_msg = share_data.get("app_msg")
         if not app_msg:
             return "other"
+
         try:
             data = json.loads(app_msg)
-            app = data.get("app", "")
-            if "bili" in app.lower():
-                return "bilibili"
-            elif "multimsg" in app:
-                return "chat_history"
-            elif "structmsg" in app or "news" in str(data):
-                return "article"
-            # 可以添加更多平台判断
-        except:
-            pass
+        except Exception:
+            return "other"
+
+        if not isinstance(data, dict):
+            return "other"
+
+        # Prefer explicit source if present in payload
+        if data.get("source"):
+            return str(data.get("source"))
+
+        url = (
+            data.get("url")
+            or data.get("jumpUrl")
+            or data.get("jump_url")
+            or data.get("link")
+        )
+        detected = _detect_source_from_url(url)
+        if detected:
+            return detected
+
+        # Fallback to app field heuristics if available
+        app_field = str(data.get("app", "")).lower()
+        if "bili" in app_field:
+            return "bilibili"
+        if "multimsg" in app_field:
+            return "chat_history"
+        if "structmsg" in app_field or "news" in app_field:
+            return "article"
+
         return "other"
     
     # 遍历所有消息
@@ -1187,7 +1250,7 @@ def compute_media_stats(
             
         elif msg_type == "share":
             share_data = msg.get("content_data", {}).get("share", {})
-            platform = extract_platform(share_data.get("app_msg", ""))
+            platform = extract_platform(share_data)
             
             # 全局
             global_stats["share_total"] += 1

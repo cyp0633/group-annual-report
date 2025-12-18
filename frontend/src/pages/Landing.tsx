@@ -32,7 +32,7 @@ const AnimatedNumber = ({ value }: { value: number }) => {
 const Landing: React.FC = () => {
   const { 
     meta, 
-    timeline, 
+    galaxySegments,
     users,
     isLoading,
     globalStats,
@@ -263,7 +263,7 @@ const Landing: React.FC = () => {
       
       {/* Galaxy Viz Background */}
       <div className="absolute inset-0 opacity-60">
-        <TopicGalaxy topics={timeline} />
+        <TopicGalaxy segments={galaxySegments} />
       </div>
       
       <div className="z-10 text-center max-w-4xl px-4 pointer-events-none"> {/* Disable pointer events to let clicks pass to chart */}

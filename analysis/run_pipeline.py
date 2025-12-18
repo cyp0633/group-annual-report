@@ -27,6 +27,7 @@ from analysis.pipeline.build_frontend_data import (
     build_search_index,
     build_timeline,
     build_users,
+    build_galaxy_segments,
     load_enriched_messages,
 )
 from analysis.pipeline.enrich_messages import enrich_messages
@@ -72,6 +73,7 @@ REQUIRED_FILES = [
     "media_stats.json",
     "wordcloud_monthly.json",
     "wordcloud_user_yearly.json",
+    "galaxy_segments.json",
 ]
 
 
@@ -126,6 +128,7 @@ def build_frontend_assets(
     min_messages_for_keywords: int = 100,
     keywords_topk: int = 30,
     stopwords_path: Path | None = None,
+    galaxy_top_segments: int = 400,
 ) -> List[Path]:
     """Run the same steps as build_frontend_data.main and return written files."""
     print("[2] Loading data for frontend build...")
@@ -223,6 +226,13 @@ def build_frontend_assets(
     search_index_path = out_dir / "search_index.json"
     write_json(str(search_index_path), build_search_index(enriched_topics))
     written.append(search_index_path)
+
+    galaxy_segments_path = out_dir / "galaxy_segments.json"
+    write_json(
+        str(galaxy_segments_path),
+        build_galaxy_segments(enriched_topics, segments, top_n=galaxy_top_segments),
+    )
+    written.append(galaxy_segments_path)
 
     global_stats_path = out_dir / "global_stats.json"
     write_json(str(global_stats_path), global_stats)
@@ -359,6 +369,12 @@ def main() -> None:
         help="Optional stopwords file for keyword extraction",
     )
     ap.add_argument(
+        "--galaxy-top-segments",
+        type=int,
+        default=400,
+        help="Top-N segments (by message_count) to export for galaxy visualization",
+    )
+    ap.add_argument(
         "--chat-api-key",
         default=os.environ.get("DASHSCOPE_API_KEY", None),
         help="DashScope API key (env DASHSCOPE_API_KEY also respected)",
@@ -437,6 +453,7 @@ def main() -> None:
         min_messages_for_keywords=args.min_messages_for_keywords,
         keywords_topk=args.keywords_topk,
         stopwords_path=stopwords_path,
+        galaxy_top_segments=args.galaxy_top_segments,
     )
     print(f"[done] Frontend assets written to {out_dir}")
 

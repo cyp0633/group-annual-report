@@ -93,6 +93,44 @@ def build_timeline(
     return timeline
 
 
+def build_galaxy_segments(
+    enriched_topics: Dict[int, Dict[str, Any]],
+    segments: List[Dict[str, Any]],
+    top_n: int = 400,
+) -> List[Dict[str, Any]]:
+    """Select top-N segments by message_count for the galaxy viz.
+
+    Each point keeps a mid timestamp so the frontend can spread long-running topics
+    across months while still linking back to the parent topic.
+    """
+    records: List[Dict[str, Any]] = []
+    for seg in segments:
+        tid = seg.get("topic_id", -1)
+        if tid == -1:
+            continue
+
+        start = parse_ts(seg.get("start_ts", ""))
+        end = parse_ts(seg.get("end_ts", ""))
+        mid = start + (end - start) / 2
+
+        topic = enriched_topics.get(tid, {})
+
+        records.append(
+            {
+                "topic_id": tid,
+                "ts": mid.isoformat(sep=" "),
+                "message_count": seg.get("message_count", 0),
+                "start_ts": seg.get("start_ts"),
+                "end_ts": seg.get("end_ts"),
+                "title": topic.get("title", ""),
+                "summary": topic.get("summary", ""),
+            }
+        )
+
+    records.sort(key=lambda r: r.get("message_count", 0), reverse=True)
+    return records[:max(0, int(top_n))]
+
+
 def build_users(
     user_stats: Dict[int, Dict[str, Any]],
 ) -> Dict[str, Any]:
@@ -187,6 +225,13 @@ def main():
         type=int,
         default=60,
         help="Top K terms for each user's yearly wordcloud (default: 60)",
+    )
+
+    ap.add_argument(
+        "--galaxy-top-segments",
+        type=int,
+        default=400,
+        help="Top-N segments (by message_count) to export for galaxy visualization",
     )
 
     args = ap.parse_args()
@@ -284,6 +329,13 @@ def main():
 
     search_index = build_search_index(enriched_topics)
     write_json(f"{args.out}/search_index.json", search_index)
+
+    galaxy_segments = build_galaxy_segments(
+        enriched_topics,
+        segments,
+        top_n=args.galaxy_top_segments,
+    )
+    write_json(f"{args.out}/galaxy_segments.json", galaxy_segments)
 
     # Write new statistics files
     write_json(f"{args.out}/global_stats.json", global_stats)

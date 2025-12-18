@@ -15,7 +15,8 @@ export interface Topic {
   summary: string;
   start_ts: string;
   end_ts: string;
-  message_count: number;
+  message_count?: number; // Legacy field name
+  messages?: number; // Current field name from topic_stats
   participant_count: number;
   participants: number[]; // User IDs
   top_speaker?: number;
@@ -24,6 +25,16 @@ export interface Topic {
   category?: string;
   sentiment_score?: number;
   keywords?: Record<string, number>;
+}
+
+export interface GalaxySegment {
+  topic_id: number;
+  ts: string; // mid-point timestamp for plotting
+  message_count: number;
+  start_ts?: string;
+  end_ts?: string;
+  title?: string;
+  summary?: string;
 }
 
 export interface UserStats {

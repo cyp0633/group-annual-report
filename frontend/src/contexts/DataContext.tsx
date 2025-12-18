@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { 
   MetaData, 
   Topic, 
+  GalaxySegment,
   UserMap, 
   GraphData,
   GlobalStats,
@@ -20,6 +21,7 @@ import type {
 interface DataContextType {
   meta: MetaData | null;
   timeline: Topic[];
+  galaxySegments: GalaxySegment[];
   users: UserMap;
   graphData: GraphData | null;
   globalStats: GlobalStats | null;
@@ -58,6 +60,7 @@ const DataContext = createContext<DataContextType>({} as DataContextType);
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [meta, setMeta] = useState<MetaData | null>(null);
   const [timeline, setTimeline] = useState<Topic[]>([]);
+  const [galaxySegments, setGalaxySegments] = useState<GalaxySegment[]>([]);
   const [users, setUsers] = useState<UserMap>({});
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [globalStats, setGlobalStats] = useState<GlobalStats | null>(null);
@@ -92,10 +95,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         setIsLoading(true);
         // 并行加载核心数据
-        const [metaRes, timelineRes, usersRes] = await Promise.all([
+        const [metaRes, timelineRes, usersRes, galaxyRes] = await Promise.all([
           fetch('/data/meta.json'),
           fetch('/data/timeline.json'),
-          fetch('/data/users.json')
+          fetch('/data/users.json'),
+          fetch('/data/galaxy_segments.json')
         ]);
 
         if (!metaRes.ok || !timelineRes.ok || !usersRes.ok) {
@@ -107,6 +111,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const metaData = await metaRes.json();
         const rawTimelineData = await timelineRes.json();
         const usersData = await usersRes.json();
+        let rawGalaxySegments: any[] = [];
+        if (galaxyRes.ok) {
+          const ct = galaxyRes.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            try {
+              rawGalaxySegments = await galaxyRes.json();
+            } catch (e) {
+              console.warn('Failed to parse galaxy_segments.json, falling back to empty list');
+            }
+          }
+        }
 
         // Transform raw timeline data to match Topic interface
         // Fix field mismatches: messages -> message_count, participants_count -> participant_count
@@ -117,8 +132,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           participants: item.participants || [] 
         })) : [];
 
+        const transformedGalaxySegments: GalaxySegment[] = Array.isArray(rawGalaxySegments)
+          ? rawGalaxySegments.map((item: any) => ({
+              ...item,
+              message_count: item.message_count || item.messages || 0,
+            }))
+          : [];
+
         setMeta(metaData);
         setTimeline(transformedTimeline);
+        setGalaxySegments(transformedGalaxySegments);
         setUsers(usersData);
       } catch (err) {
         console.error("Data loading error:", err);
@@ -352,6 +375,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <DataContext.Provider value={{
       meta,
       timeline,
+      galaxySegments,
       users,
       graphData,
       globalStats,

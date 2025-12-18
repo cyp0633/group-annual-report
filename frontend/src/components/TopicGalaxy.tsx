@@ -1,33 +1,46 @@
 import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
-import type { Topic } from '../types/data';
+import type { GalaxySegment } from '../types/data';
 import { useNavigate } from 'react-router-dom';
 
 interface TopicGalaxyProps {
-  topics: Topic[];
+  segments: GalaxySegment[];
 }
 
-const TopicGalaxy: React.FC<TopicGalaxyProps> = ({ topics }) => {
+const TopicGalaxy: React.FC<TopicGalaxyProps> = ({ segments }) => {
   const navigate = useNavigate();
 
-  const option = useMemo(() => {
-    // Filter tiny topics
-    const validTopics = topics.filter(t => t.message_count > 5);
+  const isTouchDevice = useMemo(
+    () => typeof window !== 'undefined' && (('ontouchstart' in window) || (navigator?.maxTouchPoints ?? 0) > 0),
+    []
+  );
 
-    const data = validTopics.map(t => {
-      const date = new Date(t.start_ts);
+  const hashToUnit = (key: string) => {
+    let h = 0;
+    for (let i = 0; i < key.length; i += 1) {
+      h = (h * 31 + key.charCodeAt(i)) >>> 0;
+    }
+    return (h % 10000) / 10000; // [0,1)
+  };
+
+  const option = useMemo(() => {
+    const validSegments = segments.filter(s => (s?.message_count ?? 0) > 0);
+
+    const data = validSegments.map(s => {
+      const date = new Date(s.ts);
+      const y = hashToUnit(`${s.topic_id}-${s.ts}`) * 100;
       return {
-        name: t.title,
+        name: s.title,
         value: [
           date.getTime(), // X: Time
-          Math.random() * 100, // Y: Random for cloud effect
-          t.message_count, // Size dimension
-          t.summary, // Tooltip
-          t.topic_id // For click
+          y, // Y: deterministic pseudo-random for cloud effect
+          s.message_count, // Size dimension
+          s.summary, // Tooltip
+          s.topic_id // For click
         ],
         itemStyle: {
           color: `hsl(${date.getMonth() * 30}, 70%, 60%)`, // Color by month
-          shadowBlur: 10,
+          shadowBlur: 4,
           shadowColor: `hsl(${date.getMonth() * 30}, 70%, 60%)`
         }
       };
@@ -35,21 +48,23 @@ const TopicGalaxy: React.FC<TopicGalaxyProps> = ({ topics }) => {
 
     return {
       backgroundColor: 'transparent',
-      tooltip: {
-        trigger: 'item',
-        backgroundColor: 'rgba(10,10,10,0.9)',
-        borderColor: '#333',
-        textStyle: { color: '#fff' },
-        padding: 15,
-        formatter: (params: any) => {
-          const raw = params.data;
-          return `
-            <div style="font-weight:bold; font-size:16px; margin-bottom:5px; color:#fff">${raw.name}</div>
-            <div style="font-size:12px; color:#aaa; margin-bottom:10px">${new Date(raw.value[0]).toLocaleDateString()}</div>
-            <div style="max-width:250px; white-space:normal; font-size:13px; line-height:1.4">${raw.value[3]}</div>
-          `;
-        }
-      },
+      tooltip: isTouchDevice
+        ? { show: false }
+        : {
+            trigger: 'item',
+            backgroundColor: 'rgba(10,10,10,0.9)',
+            borderColor: '#333',
+            textStyle: { color: '#fff' },
+            padding: 15,
+            formatter: (params: any) => {
+              const raw = params.data;
+              return `
+                <div style="font-weight:bold; font-size:16px; margin-bottom:5px; color:#fff">${raw.name || '未命名话题'}</div>
+                <div style="font-size:12px; color:#aaa; margin-bottom:10px">${new Date(raw.value[0]).toLocaleDateString()}</div>
+                <div style="max-width:250px; white-space:normal; font-size:13px; line-height:1.4">${raw.value[3] || ''}</div>
+              `;
+            }
+          },
       grid: {
         top: 20,
         bottom: 20,
@@ -75,19 +90,23 @@ const TopicGalaxy: React.FC<TopicGalaxyProps> = ({ topics }) => {
           type: 'scatter',
           symbolSize: (val: any[]) => Math.max(5, Math.log(val[2] + 1) * 8), // Log scale size
           data: data,
+            progressive: 300,
+            progressiveThreshold: 3000,
           animationDelay: (idx: number) => idx * 5,
           itemStyle: {
             opacity: 0.8
           },
-          emphasis: {
-            focus: 'self',
-            scale: true,
-            itemStyle: { opacity: 1, borderColor: '#fff', borderWidth: 2 }
-          }
+            emphasis: isTouchDevice
+              ? { disabled: true }
+              : {
+                  focus: 'self',
+                  scale: true,
+                  itemStyle: { opacity: 1, borderColor: '#fff', borderWidth: 2 }
+                }
         }
       ]
     };
-  }, [topics]);
+  }, [segments, isTouchDevice]);
 
   const onChartClick = (params: any) => {
     // Navigate to timeline with topic ID to scroll to that topic

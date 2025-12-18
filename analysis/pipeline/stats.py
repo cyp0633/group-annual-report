@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Tuple
 import re
+from urllib.parse import urlsplit
 
 from .io import parse_ts
 
@@ -459,23 +460,13 @@ def compute_topic_metrics_extra(
     segments: List[Dict[str, Any]],
     revival_gap_hours: float = 24.0,
     top_participants_n: int = 8,
-    highlight_quotes_k: int = 5,
 ) -> Dict[int, Dict[str, Any]]:
     """
     Compute extra topic metrics:
     - duration_hours: topic duration in hours
     - revival_count: number of times topic was revived (gap > revival_gap_hours)
     - top_participants: top N participants by message count
-    - highlight_quotes: top K most referenced messages
-    - firestarter_user_id: user who sent the first message in the topic
     """
-    # Build seq -> message lookup
-    seq_to_msg: Dict[int, Dict[str, Any]] = {}
-    for msg in enriched_messages:
-        seq = msg.get("seq")
-        if seq is not None:
-            seq_to_msg[seq] = msg
-
     # Build topic -> messages mapping
     topic_messages: Dict[int, List[Dict]] = defaultdict(list)
     for msg in enriched_messages:
@@ -534,44 +525,11 @@ def compute_topic_metrics_extra(
             for user_id, count in speaker_counts.most_common(top_participants_n)
         ]
 
-        # highlight_quotes: top K most referenced messages
-        reply_targets: Counter[int] = Counter()
-        for msg in msgs:
-            for ref_field in ["reply_seq", "quote_seq"]:
-                ref_seq = msg.get(ref_field)
-                if ref_seq:
-                    reply_targets[ref_seq] += 1
-
-        highlight_quotes = []
-        for ref_seq, count in reply_targets.most_common(highlight_quotes_k):
-            if ref_seq in seq_to_msg:
-                ref_msg = seq_to_msg[ref_seq]
-                highlight_quotes.append({
-                    "seq": ref_seq,
-                    "text": ref_msg.get("content", ""),
-                    "sender_qq": ref_msg.get("sender_qq"),
-                    "sender_nickname": ref_msg.get("sender_nickname", ""),
-                    "reference_count": count,
-                })
-
-        # firestarter_user_id: first message sender (by seq or timestamp)
-        firestarter_user_id = None
-        if msgs:
-            # Sort by seq (more reliable than timestamp)
-            sorted_msgs = sorted(
-                msgs,
-                key=lambda m: (m.get("seq", float("inf")), m.get("timestamp", ""))
-            )
-            first_msg = sorted_msgs[0]
-            firestarter_user_id = first_msg.get("sender_qq")
-
         result[topic_id] = {
             "topic_id": topic_id,
             "duration_hours": round(duration_hours, 2),
             "revival_count": revival_count,
             "top_participants": top_participants,
-            "highlight_quotes": highlight_quotes,
-            "firestarter_user_id": firestarter_user_id,
         }
 
     return result
@@ -1288,10 +1246,10 @@ def compute_media_stats(
     
     # 个人统计 (用于个人报告)
     user_media_stats: Dict[int, Dict] = defaultdict(lambda: {
-        "voice": {"count": 0, "total_duration": 0, "max_duration": 0, "timestamps": []},
-        "share": {"count": 0, "platforms": [], "timestamps": []},
-        "image": {"count": 0, "timestamps": []},
-        "file": {"count": 0, "total_size": 0, "types": [], "filenames": [], "academic_count": 0},
+        "voice": {"count": 0, "total_duration": 0, "max_duration": 0},
+        "share": {"count": 0, "platform_counts": defaultdict(int), "night_count": 0},
+        "image": {"count": 0},
+        "file": {"count": 0, "total_size": 0, "academic_count": 0},
     })
     
     def _detect_source_from_url(url: str) -> str:
@@ -1410,8 +1368,6 @@ def compute_media_stats(
             user_media_stats[user_id]["voice"]["max_duration"] = max(
                 user_media_stats[user_id]["voice"]["max_duration"], duration
             )
-            if timestamp:
-                user_media_stats[user_id]["voice"]["timestamps"].append(timestamp)
             
         elif is_image_message(msg):
             # 全局
@@ -1419,8 +1375,6 @@ def compute_media_stats(
 
             # 个人
             user_media_stats[user_id]["image"]["count"] += 1
-            if timestamp:
-                user_media_stats[user_id]["image"]["timestamps"].append(timestamp)
 
         elif msg_type == "share":
             share_data = msg.get("content_data", {}).get("share", {})
@@ -1432,9 +1386,14 @@ def compute_media_stats(
             
             # 个人
             user_media_stats[user_id]["share"]["count"] += 1
-            user_media_stats[user_id]["share"]["platforms"].append(platform)
+            user_media_stats[user_id]["share"]["platform_counts"][platform] += 1
             if timestamp:
-                user_media_stats[user_id]["share"]["timestamps"].append(timestamp)
+                try:
+                    hour = parse_ts(timestamp).hour
+                    if hour >= 23 or hour < 6:
+                        user_media_stats[user_id]["share"]["night_count"] += 1
+                except Exception:
+                    pass
             
         elif msg_type == "file":
             file_data = msg.get("content_data", {}).get("file", {})
@@ -1449,9 +1408,6 @@ def compute_media_stats(
             # 个人
             user_media_stats[user_id]["file"]["count"] += 1
             user_media_stats[user_id]["file"]["total_size"] += file_size
-            if file_name:
-                user_media_stats[user_id]["file"]["types"].append(Path(file_name).suffix)
-                user_media_stats[user_id]["file"]["filenames"].append(file_name)
             if file_ext in [".pdf", ".doc", ".docx", ".zip"]:
                 user_media_stats[user_id]["file"]["academic_count"] += 1
     
@@ -1503,8 +1459,7 @@ def compute_media_stats(
         if share_count >= 5:
             awards.append("share_master")
         
-        platforms = share.get("platforms", [])
-        platform_counts = Counter(platforms)
+        platform_counts = Counter(share.get("platform_counts", {}))
         if platform_counts.get("bilibili", 0) >= 5:
             awards.append("bilibili_missionary")
         if platform_counts.get("xiaohongshu", 0) >= 5:
@@ -1513,17 +1468,12 @@ def compute_media_stats(
             awards.append("chat_collector")
         
         # 夜间分享 (23:00-06:00)
-        night_shares = [
-            ts for ts in share.get("timestamps", [])
-            if ts and (23 <= parse_ts(ts).hour or parse_ts(ts).hour < 6)
-        ]
-        if len(night_shares) >= 3:
+        if share.get("night_count", 0) >= 3:
             awards.append("night_sharer")
         
         # 文件奖项
         if file_info.get("count", 0) > 0:
-            file_types = file_info.get("types", [])
-            if any(ext.lower() in [".pdf", ".doc", ".docx", ".zip"] for ext in file_types):
+            if file_info.get("academic_count", 0) > 0:
                 awards.append("academic_expert")
         
         media_data["awards"] = awards
@@ -1540,5 +1490,14 @@ def compute_media_stats(
             "file_top3": file_ranking,
             "academic_top3": academic_file_ranking,
         },
-        "by_user": {str(uid): data for uid, data in user_media_stats.items()},
+        "by_user": {
+            str(uid): {
+                **data,
+                "share": {
+                    **data["share"],
+                    "platform_counts": dict(data["share"]["platform_counts"]),
+                },
+            }
+            for uid, data in user_media_stats.items()
+        },
     }

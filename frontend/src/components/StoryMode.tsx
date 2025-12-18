@@ -540,10 +540,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         const awards = userMediaData.awards || [];
         
         // 计算平台分布
-        const platformCounts: Record<string, number> = {};
-        share.platforms.forEach(p => {
-          platformCounts[p] = (platformCounts[p] || 0) + 1;
-        });
+        const platformCounts: Record<string, number> = share.platform_counts || {};
         
         const platformNames: Record<string, string> = {
           bilibili: 'B站',
@@ -638,14 +635,10 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                   className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
                 >
                   <h4 className="text-xl mb-4 text-pink-300 font-bold">🖼️ 图片数据</h4>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="text-center">
                       <div className="text-3xl font-bold text-white">{image.count}</div>
                       <div className="text-xs text-gray-400">图片消息</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-3xl font-bold text-white">{image.timestamps.length}</div>
-                      <div className="text-xs text-gray-400">有时间戳的图片</div>
                     </div>
                   </div>
                 </motion.div>

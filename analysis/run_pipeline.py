@@ -29,8 +29,9 @@ from analysis.pipeline.build_frontend_data import (
     build_users,
     build_galaxy_segments,
     load_enriched_messages,
+    sanitize_enriched_messages_file,
 )
-from analysis.pipeline.enrich_messages import enrich_messages
+from analysis.pipeline.enrich_messages import enrich_messages, enrich_messages_with_data
 from analysis.pipeline.io import (
     ensure_dir,
     load_messages,
@@ -132,11 +133,12 @@ def build_frontend_assets(
     keywords_topk: int = 30,
     stopwords_path: Path | None = None,
     galaxy_top_segments: int = 400,
+    pre_enriched: List[dict] | None = None,
 ) -> List[Path]:
     """Run the same steps as build_frontend_data.main and return written files."""
     print("[2] Loading data for frontend build...")
     group_id, messages = load_messages(str(input_path))
-    enriched_messages = load_enriched_messages(str(enriched_path))
+    enriched_messages = pre_enriched if pre_enriched is not None else load_enriched_messages(str(enriched_path))
     segments = load_segments(str(segments_path))
     topic_stats = load_topic_stats(str(topics_path))
 
@@ -310,6 +312,9 @@ def build_frontend_assets(
     write_json(str(media_stats_path), media_stats)
     written.append(media_stats_path)
 
+    # Sanitize enriched_messages.jsonl after all computations are done (remove raw content)
+    sanitize_enriched_messages_file(str(enriched_path))
+
     return written
 
 
@@ -456,14 +461,16 @@ def main() -> None:
     else:
         print(f"[chat-topics] Reusing existing topics: {segments_path}, {topics_path}")
 
-    print("[1] Enriching messages...")
-    if enriched_path.exists() and not args.force_enrich:
-        print(f"    Reusing existing enriched file: {enriched_path}")
-    else:
-        _, messages = load_messages(str(input_path))
-        segments = load_segments(str(segments_path))
-        stats = enrich_messages(messages, segments, str(enriched_path))
-        print(f"    Enrichment stats: {stats}")
+    print("[1] Enriching messages (sanitized output)...")
+    _, messages_for_enrich = load_messages(str(input_path))
+    segments_for_enrich = load_segments(str(segments_path))
+    enriched_messages, stats = enrich_messages_with_data(
+        messages_for_enrich,
+        segments_for_enrich,
+        str(enriched_path),
+        sanitize_for_output=True,
+    )
+    print(f"    Enrichment stats: {stats}")
 
     build_frontend_assets(
         input_path=input_path,
@@ -477,6 +484,7 @@ def main() -> None:
         keywords_topk=args.keywords_topk,
         stopwords_path=stopwords_path,
         galaxy_top_segments=args.galaxy_top_segments,
+        pre_enriched=enriched_messages,
     )
     print(f"[done] Frontend assets written to {out_dir}")
 

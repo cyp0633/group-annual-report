@@ -3,7 +3,6 @@ import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@
 import { X, MessageSquare, Users, Star, Clock, RotateCcw } from 'lucide-react';
 import type { Topic, UserMap } from '../types/data';
 import { useData } from '../contexts/DataContext';
-import QuoteCard from './viz/QuoteCard';
 
 interface TopicDetailModalProps {
   topic: Topic | null;
@@ -163,25 +162,6 @@ const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClo
                      </div>
                    )}
 
-                   {/* Highlight Quotes */}
-                   {extra && extra.highlight_quotes && extra.highlight_quotes.length > 0 && (
-                     <details className="group">
-                       <summary className="cursor-pointer text-sm font-bold text-gray-400 mb-3 uppercase tracking-wider hover:text-cyan-400 transition-colors">
-                         💬 金句精选 ({extra.highlight_quotes.length})
-                       </summary>
-                       <div className="space-y-3 mt-3">
-                         {extra.highlight_quotes.map(q => (
-                           <QuoteCard 
-                             key={q.seq}
-                             text={q.text}
-                             author={q.sender_nickname}
-                             refs={q.reference_count}
-                           />
-                         ))}
-                       </div>
-                     </details>
-                   )}
-
                    {/* Participants List */}
                    {(topic.participants && topic.participants.length > 0) && (
                    <div>
@@ -225,4 +205,3 @@ const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClo
 };
 
 export default TopicDetailModal;
-

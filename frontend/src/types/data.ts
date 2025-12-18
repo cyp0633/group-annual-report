@@ -149,14 +149,6 @@ export interface TopicMetricsExtra {
   duration_hours: number;
   revival_count: number;
   top_participants: Array<{user_id: number; message_count: number}>;
-  highlight_quotes: Array<{
-    seq: number;
-    text: string;
-    sender_qq: number;
-    sender_nickname: string;
-    reference_count: number;
-  }>;
-  firestarter_user_id: number;
 }
 
 export interface AchievementStats {
@@ -224,22 +216,18 @@ export interface UserMediaData {
     count: number;
     total_duration: number;
     max_duration: number;
-    timestamps: string[];
   };
   share: {
     count: number;
-    platforms: string[];
-    timestamps: string[];
+    platform_counts: Record<string, number>;
+    night_count?: number;
   };
   image: {
     count: number;
-    timestamps: string[];
   };
   file: {
     count: number;
     total_size: number;
-    types: string[];
-    filenames: string[];
     academic_count?: number;
   };
   awards: string[];

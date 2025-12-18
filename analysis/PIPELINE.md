@@ -220,7 +220,8 @@ python -m analysis.pipeline.build_frontend_data \
 ```
 
 ### enriched_messages.jsonl
-每行一个 JSON 对象，包含原始消息字段 + `topic_id`, `segment_id`, `is_noise`。
+每行一个 JSON 对象，已做脱敏，仅保留前端可能用到的最小字段：
+`seq`, `sender_qq`, `timestamp`, `topic_id`, `segment_id`, `is_noise`, `msg_type`。
 
 ### global_stats.json
 全群活跃统计，包含：
@@ -235,9 +236,7 @@ python -m analysis.pipeline.build_frontend_data \
 - `topic_id`: 话题ID
 - `duration_hours`: 话题持续时间（小时）
 - `revival_count`: 话题复燃次数（相邻 segment 间隔 > 24h 的次数）
-- `top_participants[]`: Top 8 参与者 `{user_id, message_count}`
-- `highlight_quotes[]`: Top 5 被引用最多的消息
-- `firestarter_user_id`: 话题发起者（第一条消息的发送者）
+- `top_participants[]`: Top 8 参与者 `{user_id, message_count}`（不包含消息文本）
 
 ### user_persona.json
 用户画像补充指标，每个用户包含：
@@ -341,19 +340,17 @@ python -m analysis.pipeline.build_frontend_data \
       "voice": {
         "count": 15,
         "total_duration": 340,
-        "max_duration": 50,
-        "timestamps": ["2025-01-05 14:23:11", ...]
+        "max_duration": 50
       },
       "share": {
         "count": 12,
-        "platforms": ["bilibili", "bilibili", ...],
-        "timestamps": ["2025-01-03 09:15:22", ...]
+        "platform_counts": {"bilibili": 8, "article": 2, "other": 2},
+        "night_count": 3
       },
+      "image": {"count": 4},
       "file": {
         "count": 0,
-        "total_size": 0,
-        "types": [],
-        "filenames": []
+        "total_size": 0
       },
       "awards": [                           // 媒体相关奖项
         "voice_king",                       // 🎙️ 语音话痨王 (≥5条)

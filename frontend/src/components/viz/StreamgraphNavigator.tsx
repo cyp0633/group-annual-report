@@ -9,10 +9,11 @@ interface StreamgraphNavigatorProps {
 
 const StreamgraphNavigator: React.FC<StreamgraphNavigatorProps> = ({ topics, onMonthClick }) => {
   const option = useMemo(() => {
+    const getMessageCount = (t: Topic) => t.messages ?? t.message_count ?? 0;
     // 1. Prepare Data for Stacked Area (more robust than ThemeRiver)
     
     // Sort and pick Top 20 topics to avoid clutter
-    const sortedTopics = [...topics].sort((a, b) => b.message_count - a.message_count);
+    const sortedTopics = [...topics].sort((a, b) => getMessageCount(b) - getMessageCount(a));
     const topTopics = sortedTopics.slice(0, 20); // Top 20
     
     // Determine Time Range (Global)
@@ -44,7 +45,7 @@ const StreamgraphNavigator: React.FC<StreamgraphNavigatorProps> = ({ topics, onM
       // Duration minimum 1 day
       const duration = Math.max(end - start, oneDay * 2); 
       const sigma = duration / 2.5; // Controls width
-      const peak = topic.message_count;
+      const peak = getMessageCount(topic);
 
       const dataPoints = timePoints.map(tp => {
         // Gaussian bell curve

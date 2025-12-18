@@ -102,7 +102,8 @@ const Timeline: React.FC = () => {
   };
 
   const isMajorTopic = (t: Topic) => {
-    return t.message_count > 30 || t.participant_count > 5 || (t.intensity || 0) > 1.0; 
+    const messageCount = t.messages ?? t.message_count ?? 0;
+    return messageCount > 30 || t.participant_count > 5 || (t.intensity || 0) > 1.0; 
   };
 
   if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center">Loading History...</div>;

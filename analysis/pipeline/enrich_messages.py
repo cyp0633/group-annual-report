@@ -20,16 +20,11 @@ from .io import (
 )
 
 
-def enrich_messages(
+def _enrich_messages(
     messages: List[Dict],
     segments: List[Dict],
-    out_path: str,
-) -> Dict[str, int]:
-    """
-    Enrich messages with topic_id and segment_id.
-
-    Returns stats dict with counts.
-    """
+) -> Tuple[List[Dict], Dict[str, int]]:
+    """Core enrichment logic shared by CLI and pipeline."""
     # Build segment lookup: segment_idx -> (topic_id, utter_seq_min, utter_seq_max)
     segment_lookup: List[Tuple[int, int, int]] = []
     for idx, seg in enumerate(segments):
@@ -97,17 +92,67 @@ def enrich_messages(
             enriched.append({**msg, "topic_id": None, "segment_id": None})
             unmatched_count += 1
 
-    # Write enriched messages
-    ensure_dir(str(Path(out_path).parent))
-    write_jsonl(out_path, enriched)
-
     stats = {
         "total_messages": len(messages),
         "enriched_messages": len(enriched),
         "unmatched_messages": unmatched_count,
         "noise_messages": noise_count,
     }
+    return enriched, stats
+
+
+def _sanitize_enriched(enriched: List[Dict]) -> List[Dict]:
+    """Drop sensitive fields before writing enriched_messages.jsonl."""
+    keep_fields = [
+        "seq",
+        "sender_qq",
+        "timestamp",
+        "topic_id",
+        "segment_id",
+        "is_noise",
+        "msg_type",
+    ]
+    return [{k: msg.get(k) for k in keep_fields if k in msg} for msg in enriched]
+
+
+def enrich_messages(
+    messages: List[Dict],
+    segments: List[Dict],
+    out_path: str,
+    sanitize_for_output: bool = True,
+) -> Dict[str, int]:
+    """
+    Enrich messages with topic_id and segment_id.
+
+    Returns stats dict with counts. The written JSONL is sanitized by default.
+    """
+    enriched, stats = _enrich_messages(messages, segments)
+
+    # Write enriched messages (sanitized by default)
+    ensure_dir(str(Path(out_path).parent))
+    payload = _sanitize_enriched(enriched) if sanitize_for_output else enriched
+    write_jsonl(out_path, payload)
+
     return stats
+
+
+def enrich_messages_with_data(
+    messages: List[Dict],
+    segments: List[Dict],
+    out_path: str,
+    sanitize_for_output: bool = True,
+) -> Tuple[List[Dict], Dict[str, int]]:
+    """
+    Enrich messages and return the in-memory data for downstream stats, while
+    writing a sanitized JSONL to disk.
+    """
+    enriched, stats = _enrich_messages(messages, segments)
+
+    ensure_dir(str(Path(out_path).parent))
+    payload = _sanitize_enriched(enriched) if sanitize_for_output else enriched
+    write_jsonl(out_path, payload)
+
+    return enriched, stats
 
 
 def main():
@@ -149,4 +194,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

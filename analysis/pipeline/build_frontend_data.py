@@ -17,7 +17,9 @@ from .io import (
     load_topic_stats,
     parse_ts,
     write_json,
+    write_jsonl,
 )
+from .enrich_messages import enrich_messages_with_data
 from .keywords import compute_topic_keywords
 from .wordclouds import compute_wordcloud_data
 from .stats import (
@@ -45,6 +47,41 @@ def load_enriched_messages(path: str) -> List[Dict[str, Any]]:
             if line.strip():
                 messages.append(json.loads(line))
     return messages
+
+
+def sanitize_enriched_messages_file(
+    path: str,
+    keep_fields: List[str] | None = None,
+) -> None:
+    """Rewrite enriched_messages.jsonl to keep only non-sensitive fields."""
+    if keep_fields is None:
+        keep_fields = [
+            "seq",
+            "sender_qq",
+            "timestamp",
+            "topic_id",
+            "segment_id",
+            "is_noise",
+            "msg_type",
+        ]
+
+    enriched_path = Path(path)
+    if not enriched_path.exists():
+        return
+
+    sanitized: List[Dict[str, Any]] = []
+    with enriched_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            sanitized.append({k: obj.get(k) for k in keep_fields if k in obj})
+
+    write_jsonl(str(enriched_path), sanitized)
 
 
 def build_meta(
@@ -87,7 +124,25 @@ def build_timeline(
     """Build timeline.json: topics sorted by start_ts."""
     timeline = []
     for topic_id, topic in enriched_topics.items():
-        timeline.append(topic)
+        message_count = topic.get("messages", topic.get("message_count", 0))
+        participant_count = topic.get("participants_count", topic.get("participant_count", 0))
+        sanitized = {
+            "topic_id": topic_id,
+            "title": topic.get("title", ""),
+            "summary": topic.get("summary", ""),
+            "start_ts": topic.get("start_ts"),
+            "end_ts": topic.get("end_ts"),
+            "messages": message_count,
+            "message_count": message_count,
+            "participants_count": participant_count,
+            "participant_count": participant_count,
+            "participants": topic.get("participants", []),
+            "category": topic.get("category"),
+            "intensity": topic.get("intensity"),
+            # Keep a lightweight segment count for reference without previews
+            "segments": topic.get("segments"),
+        }
+        timeline.append(sanitized)
 
     # Sort by start_ts
     timeline.sort(key=lambda t: parse_ts(t.get("start_ts", "")))
@@ -239,9 +294,17 @@ def main():
 
     print("[1] Loading data...")
     group_id, messages = load_messages(args.input)
-    enriched_messages = load_enriched_messages(args.enriched)
     segments = load_segments(args.segments)
     topic_stats = load_topic_stats(args.topics)
+
+    print("[1.5] Enriching messages (sanitized output)...")
+    enriched_messages, enrich_stats = enrich_messages_with_data(
+        messages,
+        segments,
+        args.enriched,
+        sanitize_for_output=True,
+    )
+    print(f"    Enrichment stats: {enrich_stats}")
 
     print("[2] Computing statistics...")
     enriched_topics = enrich_topics(topic_stats, enriched_messages, segments)
@@ -381,6 +444,8 @@ def main():
     
     # Write media statistics
     write_json(f"{args.out}/media_stats.json", media_stats)
+    # Sanitize enriched_messages.jsonl after all computations are done (remove raw content)
+    sanitize_enriched_messages_file(str(args.enriched))
 
     print(f"[done] Frontend data written to {args.out}/")
     print("    - meta.json")

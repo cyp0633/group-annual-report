@@ -328,46 +328,42 @@ class RateLimiter:
         # Use conservative estimate: 1 token per 3 chars
         return max(1, total_chars // 3)
     
-    def wait_if_needed(self, texts: List[str]):
+    def wait_if_needed(self, texts: List[str], extra_tokens: int = 0) -> int:
         """
         Wait if necessary to respect rate limits.
         Should be called before making an API request.
         """
-        with self.lock:
-            self._clean_old_entries()
-            
-            # Estimate tokens for this request
-            estimated_tokens = self._estimate_tokens(texts)
-            
-            # Check if we need to wait for RPM limit
-            if len(self.request_times) >= self.rpm:
-                # Need to wait until oldest request falls out of window
-                oldest_request = self.request_times[0]
-                wait_time = self.window_seconds - (time.time() - oldest_request)
-                if wait_time > 0:
-                    time.sleep(wait_time)
-                    self._clean_old_entries()
-            
-            # Check if we need to wait for TPM limit
-            current_tokens = sum(tokens for _, tokens in self.token_times)
-            if current_tokens + estimated_tokens > self.tpm:
-                # Need to wait until enough tokens are freed
-                while current_tokens + estimated_tokens > self.tpm:
-                    if not self.token_times:
-                        break
-                    oldest_token_time, oldest_tokens = self.token_times[0]
-                    wait_time = self.window_seconds - (time.time() - oldest_token_time)
-                    if wait_time > 0:
-                        time.sleep(wait_time)
-                        self._clean_old_entries()
-                        current_tokens = sum(tokens for _, tokens in self.token_times)
-                    else:
-                        break
-            
-            # Record this request
-            now = time.time()
-            self.request_times.append(now)
-            self.token_times.append((now, estimated_tokens))
+        estimated_tokens = self._estimate_tokens(texts) + max(0, int(extra_tokens))
+        while True:
+            wait_time = 0.0
+            with self.lock:
+                self._clean_old_entries()
+                now = time.time()
+
+                # RPM: wait until the oldest request expires from the window
+                if len(self.request_times) >= self.rpm and self.request_times:
+                    oldest_request = float(self.request_times[0])
+                    wait_time = max(wait_time, self.window_seconds - (now - oldest_request))
+
+                # TPM: wait until enough tokens expire from the window
+                current_tokens = sum(tokens for _, tokens in self.token_times)
+                overflow = (current_tokens + estimated_tokens) - self.tpm
+                if overflow > 0 and self.token_times:
+                    tokens_removed = 0
+                    tpm_wait = 0.0
+                    for ts, tokens in self.token_times:
+                        tokens_removed += tokens
+                        if tokens_removed >= overflow:
+                            tpm_wait = self.window_seconds - (now - float(ts))
+                            break
+                    wait_time = max(wait_time, tpm_wait)
+
+                if wait_time <= 0:
+                    self.request_times.append(now)
+                    self.token_times.append((now, estimated_tokens))
+                    return estimated_tokens
+
+            time.sleep(max(0.01, float(wait_time)))
 
 
 # ----------------------------
@@ -2277,18 +2273,25 @@ def generate_topic_labels(
     seg_vecs: np.ndarray,
     seg_texts: List[str],
     api_key: str,
+    llm_model: str = "Moonshot-Kimi-K2-Instruct",
+    llm_rpm: int = 60,
+    llm_tpm: int = 100_000,
+    llm_max_workers: int = 8,
+    llm_max_tokens: int = 256,
     max_topics: int = 114514,
     max_samples_per_topic: int = 8,
     enable_quality_check: bool = True,
     max_retries: int = 1,
 ) -> Dict[int, Dict[str, str]]:
     """
-    使用 LLM 为每个 topic 生成标题和摘要。
+    使用 LLM 为每个 topic 生成标题和摘要（并发调用 + RPM/TPM 限流）。
 
     Returns:
         Dict[topic_id, {"title": str, "summary": str}]
     """
-    print("\n[topic-labeling] generating labels with LLM...")
+    print(
+        f"\n[topic-labeling] generating labels with LLM... workers={llm_max_workers} rpm={llm_rpm} tpm={llm_tpm}"
+    )
 
     # 按 topic 分组
     topic_to_segs: Dict[int, List[int]] = {}
@@ -2313,12 +2316,16 @@ def generate_topic_labels(
         base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
     )
 
-    topic_labels = {}
+    llm_rate_limiter = RateLimiter(rpm=int(llm_rpm), tpm=int(llm_tpm), window_seconds=60)
+    topic_labels: Dict[int, Dict[str, str]] = {}
+    print_lock = Lock()
 
-    for t_idx, tid in enumerate(topics):
+    def label_one_topic(tid: int) -> Tuple[int, Dict[str, str]]:
         # 改进的采样策略：时间锚点 + 中心代表 + 多样代表
         all_seg_indices = topic_to_segs[tid]
-        seg_indices = select_topic_segments(all_seg_indices, seg_vecs, segs, max_samples_per_topic)
+        seg_indices = select_topic_segments(
+            all_seg_indices, seg_vecs, segs, max_samples_per_topic
+        )
 
         # 提取关键词候选和梗候选
         topic_seg_texts = [seg_texts[si] for si in seg_indices if si < len(seg_texts)]
@@ -2330,7 +2337,9 @@ def generate_topic_labels(
             evidence = extract_evidence_sentences(seg, utts, max_sentences=2)
             all_evidence_sentences.extend(evidence)
 
-        keywords = extract_topic_keywords(topic_seg_texts, evidence_sentences=all_evidence_sentences, top_k=8)
+        keywords = extract_topic_keywords(
+            topic_seg_texts, evidence_sentences=all_evidence_sentences, top_k=8
+        )
         memes = extract_topic_memes(topic_seg_texts, top_k=3)
 
         # 构造示例文本：压缩文本 + 证据句（控制段落数量而非字符截断）
@@ -2341,15 +2350,16 @@ def generate_topic_labels(
         for si in selected_seg_indices:
             seg = segs[si]
 
-            # 压缩文本（限制每段长度）
-            compressed = seg_texts[si] if si < len(seg_texts) else build_segment_text(utts, seg.utter_idx, max_chars=400)
+            compressed = (
+                seg_texts[si]
+                if si < len(seg_texts)
+                else build_segment_text(utts, seg.utter_idx, max_chars=400)
+            )
             compressed = compressed[:400] + ("..." if len(compressed) > 400 else "")
 
-            # 证据句
             evidence_sentences = extract_evidence_sentences(seg, utts, max_sentences=2)
             evidence = " | ".join(evidence_sentences)
 
-            # 组合格式
             example = f"""压缩内容：{compressed}
 
 关键证据：{evidence}"""
@@ -2357,11 +2367,9 @@ def generate_topic_labels(
 
         combined_text = "\n\n---\n\n".join(examples)
 
-        # 关键词和梗提示
         keyword_hint = f"关键词候选：{' / '.join(keywords)}" if keywords else ""
         meme_hint = f"梗候选：{' / '.join(memes)}" if memes else ""
 
-        # 使用system + user消息格式
         system_prompt = """你是一个群聊话题分析专家。
 
 硬约束：
@@ -2391,14 +2399,14 @@ def generate_topic_labels(
 
 请生成title和summary。"""
 
-        # 计算topic的时间跨度和内聚度（用于质量检查）
         topic_seg_indices = topic_to_segs[tid]
         if topic_seg_indices:
             start_times = [segs[i].start_ts for i in topic_seg_indices]
             end_times = [segs[i].end_ts for i in topic_seg_indices]
-            topic_span_days = (max(end_times) - min(start_times)).total_seconds() / 86400
+            topic_span_days = (
+                (max(end_times) - min(start_times)).total_seconds() / 86400
+            )
 
-            # 简单内聚度估算（centroid相似度）
             topic_vecs = seg_vecs[topic_seg_indices]
             if len(topic_vecs) > 1:
                 centroid = np.mean(topic_vecs, axis=0)
@@ -2408,31 +2416,31 @@ def generate_topic_labels(
             else:
                 coherence = 1.0
         else:
-            topic_span_days = 0
+            topic_span_days = 0.0
             coherence = 1.0
 
-        success = False
-        retry = 0
-        while not success:
+        last_err: Optional[Exception] = None
+        for attempt in range(max(1, int(max_retries) + 1)):
             try:
-                # 降低温度进行重试
-                temp = 0.3 if retry == 0 else max(0.1, 0.3 - retry * 0.1)
-
+                temp = 0.3 if attempt == 0 else max(0.1, 0.3 - attempt * 0.1)
                 messages = [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
+                    {"role": "user", "content": user_prompt},
                 ]
+
+                llm_rate_limiter.wait_if_needed(
+                    texts=[system_prompt, user_prompt],
+                    extra_tokens=int(llm_max_tokens),
+                )
                 completion = client.chat.completions.create(
-                    model="Moonshot-Kimi-K2-Instruct",
+                    model=llm_model,
                     messages=messages,
                     extra_body={"enable_thinking": False},
                     temperature=temp,
+                    max_tokens=int(llm_max_tokens),
                 )
 
                 response_text = completion.choices[0].message.content.strip()
-
-                # 尝试解析 JSON
-                # 先清理可能的 markdown 代码块
                 if "```json" in response_text:
                     response_text = (
                         response_text.split("```json")[1].split("```")[0].strip()
@@ -2441,46 +2449,52 @@ def generate_topic_labels(
                     response_text = response_text.split("```")[1].split("```")[0].strip()
 
                 result = json.loads(response_text)
-                title = result.get("title", f"Topic {tid}")
-                summary = result.get("summary", "")
+                title = str(result.get("title", f"Topic {tid}")).strip()
+                summary = str(result.get("summary", "")).strip()
 
-                # 质量检查
                 if enable_quality_check:
                     is_good, reason = check_topic_label_quality(
                         title, summary, keywords, topic_span_days, coherence
                     )
+                    if not is_good and attempt < int(max_retries):
+                        with print_lock:
+                            print(
+                                f"  Topic {tid}: [重试 {attempt + 1}/{max_retries}] {reason}"
+                            )
+                        continue
                     if not is_good:
-                        if retry < max_retries:
-                            print(f"  Topic {tid}: [重试 {retry + 1}/{max_retries}] {reason}")
-                            retry += 1
-                            continue
-                        else:
+                        with print_lock:
                             print(f"  Topic {tid}: [质量不佳] {reason}，仍使用结果")
 
-                topic_labels[tid] = {"title": title, "summary": summary}
-                print(f"  Topic {tid}: {title}")
-                success = True
+                with print_lock:
+                    print(f"  Topic {tid}: {title}")
+                return tid, {"title": title, "summary": summary}
 
-            except json.JSONDecodeError:
-                # JSON parsing failed, retry infinitely
-                print(f"  Topic {tid}: [JSON解析失败，重试]")
-                retry += 1
-                continue
-            except Exception as e:
-                if retry < max_retries:
-                    print(f"  Topic {tid}: [重试 {retry + 1}/{max_retries}] API错误: {e}")
-                    retry += 1
+            except json.JSONDecodeError as e:
+                last_err = e
+                if attempt < int(max_retries):
+                    with print_lock:
+                        print(f"  Topic {tid}: [JSON解析失败，重试]")
                     continue
-                else:
-                    print(f"  Topic {tid}: [ERROR] {e}")
-                    topic_labels[tid] = {
-                        "title": f"Topic {tid}",
-                        "summary": "",
-                    }
-                    success = True
+            except Exception as e:
+                last_err = e
+                if attempt < int(max_retries):
+                    with print_lock:
+                        print(
+                            f"  Topic {tid}: [重试 {attempt + 1}/{max_retries}] API错误: {e}"
+                        )
+                    continue
 
-        # 避免API限流
-        time.sleep(0.5)
+        with print_lock:
+            print(f"  Topic {tid}: [ERROR] {last_err}")
+        return tid, {"title": f"Topic {tid}", "summary": ""}
+
+    max_workers = max(1, int(llm_max_workers))
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        futures = [ex.submit(label_one_topic, tid) for tid in topics]
+        for fut in as_completed(futures):
+            tid, payload = fut.result()
+            topic_labels[int(tid)] = payload
 
     return topic_labels
 
@@ -2813,6 +2827,13 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument(
         "--max-label-topics", type=int, default=114514, help="最多为多少个topic生成标签"
     )
+    ap.add_argument("--label-model", default="Moonshot-Kimi-K2-Instruct", help="LLM模型名")
+    ap.add_argument("--label-workers", type=int, default=8, help="并发生成标签的worker数")
+    ap.add_argument("--label-rpm", type=int, default=60, help="LLM每分钟请求数上限(RPM)")
+    ap.add_argument("--label-tpm", type=int, default=100_000, help="LLM每分钟token上限(TPM)")
+    ap.add_argument("--label-max-tokens", type=int, default=256, help="LLM每次输出max_tokens(用于控TPM)")
+    ap.add_argument("--label-retries", type=int, default=1, help="LLM失败/质量重试次数")
+    ap.add_argument("--no-label-quality-check", action="store_true", help="禁用title/summary质量检查")
 
     args = ap.parse_args(argv)
 
@@ -3075,6 +3096,13 @@ def main(argv: Optional[List[str]] = None):
             seg_texts=seg_texts,
             api_key=args.api_key,
             max_topics=args.max_label_topics,
+            llm_model=args.label_model,
+            llm_rpm=args.label_rpm,
+            llm_tpm=args.label_tpm,
+            llm_max_workers=args.label_workers,
+            llm_max_tokens=args.label_max_tokens,
+            enable_quality_check=(not args.no_label_quality_check),
+            max_retries=args.label_retries,
         )
         print(f"[9] generated labels for {len(topic_labels)} topics")
 

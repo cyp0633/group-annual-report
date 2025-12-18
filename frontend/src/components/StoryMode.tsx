@@ -455,6 +455,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         // 如果用户没有任何媒体数据，跳过此页面（在 slides.filter 中处理）
         if (!userMediaData || (
           userMediaData.voice.count === 0 && 
+          userMediaData.image.count === 0 && 
           userMediaData.share.count === 0 && 
           userMediaData.file.count === 0
         )) {
@@ -463,6 +464,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
 
         const voice = userMediaData.voice;
         const share = userMediaData.share;
+        const image = userMediaData.image;
         const file = userMediaData.file;
         const awards = userMediaData.awards || [];
         
@@ -556,12 +558,34 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                 </motion.div>
               )}
 
+              {/* 图片数据 */}
+              {image.count > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.2 }}
+                  className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
+                >
+                  <h4 className="text-xl mb-4 text-pink-300 font-bold">🖼️ 图片数据</h4>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">{image.count}</div>
+                      <div className="text-xs text-gray-400">图片消息</div>
+                    </div>
+                    <div className="text-center">
+                      <div className="text-3xl font-bold text-white">{image.timestamps.length}</div>
+                      <div className="text-xs text-gray-400">有时间戳的图片</div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
               {/* 文件数据 */}
               {file.count > 0 && (
                 <motion.div
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.2 }}
+                  transition={{ delay: 0.25 }}
                   className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
                 >
                   <h4 className="text-xl mb-4 text-emerald-400 font-bold">📦 文件数据</h4>

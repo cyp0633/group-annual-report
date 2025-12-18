@@ -58,7 +58,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 1.7 }}
-        className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-12"
+        className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-12"
       >
         <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
           <div className="text-3xl mb-2">🎤</div>
@@ -70,6 +70,12 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
           <div className="text-3xl mb-2">⏱️</div>
           <div className="text-2xl font-bold text-white">{formatDuration(global.voice_duration_total)}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">总时长</div>
+        </div>
+
+        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+          <div className="text-3xl mb-2">🖼️</div>
+          <div className="text-2xl font-bold text-white">{global.image_total}</div>
+          <div className="text-xs text-gray-500 uppercase tracking-wider">图片消息</div>
         </div>
         
         <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
@@ -130,7 +136,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 2.0 }}
-        className="grid md:grid-cols-3 gap-6"
+        className="grid md:grid-cols-2 lg:grid-cols-4 gap-6"
       >
         {/* 语音王 */}
         {rankings.voice_top3.length > 0 && (
@@ -154,6 +160,36 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                     <div className="flex-1 min-w-0">
                       <div className="text-white font-medium truncate">{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 条语音</div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 发图达人 */}
+        {rankings.image_top3.length > 0 && (
+          <div className="bg-gradient-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30 rounded-xl p-6">
+            <h3 className="text-lg font-bold mb-4 text-pink-300 flex items-center gap-2">
+              🖼️ 发图达人 TOP 3
+            </h3>
+            <div className="space-y-3">
+              {rankings.image_top3.map(([userId, count], index) => {
+                const user = users[String(userId)];
+                const nickname = user?.nickname || String(userId);
+                return (
+                  <Link
+                    key={userId}
+                    to={`/report?qq=${userId}`}
+                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors"
+                  >
+                    <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
+                      {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-white font-medium truncate">{nickname}</div>
+                      <div className="text-xs text-gray-400">{count} 张图片</div>
                     </div>
                   </Link>
                 );

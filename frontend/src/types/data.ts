@@ -186,6 +186,7 @@ export interface MediaStats {
   global: {
     voice_total: number;
     voice_duration_total: number;
+    image_total: number;
     share_total: number;
     file_total: number;
     file_size_total: number;
@@ -193,6 +194,7 @@ export interface MediaStats {
   };
   rankings: {
     voice_top3: Array<[number, number]>; // [user_id, count]
+    image_top3: Array<[number, number]>;
     share_top3: Array<[number, number]>;
     file_top3: Array<[number, number]>;
   };
@@ -209,6 +211,10 @@ export interface UserMediaData {
   share: {
     count: number;
     platforms: string[];
+    timestamps: string[];
+  };
+  image: {
+    count: number;
     timestamps: string[];
   };
   file: {

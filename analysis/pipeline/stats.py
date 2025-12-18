@@ -1215,6 +1215,7 @@ def compute_media_stats(
         "voice_total": 0,
         "voice_duration_total": 0,
         "share_total": 0,
+        "image_total": 0,
         "file_total": 0,
         "file_size_total": 0,
         "share_platforms": defaultdict(int),  # 不关联用户
@@ -1224,6 +1225,7 @@ def compute_media_stats(
     user_media_stats: Dict[int, Dict] = defaultdict(lambda: {
         "voice": {"count": 0, "total_duration": 0, "max_duration": 0, "timestamps": []},
         "share": {"count": 0, "platforms": [], "timestamps": []},
+        "image": {"count": 0, "timestamps": []},
         "file": {"count": 0, "total_size": 0, "types": [], "filenames": []},
     })
     
@@ -1308,6 +1310,18 @@ def compute_media_stats(
 
         return "other"
     
+    def is_image_message(msg: Dict[str, Any]) -> bool:
+        """Return True when message should be treated as an image."""
+        msg_type = msg.get("msg_type")
+        if msg_type == "image":
+            return True
+
+        content = msg.get("content")
+        if isinstance(content, str) and "<图片>" in content:
+            return True
+
+        return False
+
     # 遍历所有消息
     for msg in enriched_messages:
         user_id = msg.get("sender_qq")
@@ -1334,6 +1348,15 @@ def compute_media_stats(
             if timestamp:
                 user_media_stats[user_id]["voice"]["timestamps"].append(timestamp)
             
+        elif is_image_message(msg):
+            # 全局
+            global_stats["image_total"] += 1
+
+            # 个人
+            user_media_stats[user_id]["image"]["count"] += 1
+            if timestamp:
+                user_media_stats[user_id]["image"]["timestamps"].append(timestamp)
+
         elif msg_type == "share":
             share_data = msg.get("content_data", {}).get("share", {})
             platform = extract_platform(share_data)
@@ -1370,6 +1393,11 @@ def compute_media_stats(
         key=lambda x: x[1], reverse=True
     )[:3]
     
+    image_ranking = sorted(
+        [(uid, data["image"]["count"]) for uid, data in user_media_stats.items() if data["image"]["count"] > 0],
+        key=lambda x: x[1], reverse=True
+    )[:3]
+    
     share_ranking = sorted(
         [(uid, data["share"]["count"]) for uid, data in user_media_stats.items() if data["share"]["count"] > 0],
         key=lambda x: x[1], reverse=True
@@ -1386,6 +1414,7 @@ def compute_media_stats(
         
         voice = media_data.get("voice", {})
         share = media_data.get("share", {})
+        image = media_data.get("image", {})
         file_info = media_data.get("file", {})
         
         # 语音奖项
@@ -1433,6 +1462,7 @@ def compute_media_stats(
         },
         "rankings": {
             "voice_top3": voice_ranking,
+            "image_top3": image_ranking,
             "share_top3": share_ranking,
             "file_top3": file_ranking,
         },

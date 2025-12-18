@@ -20,6 +20,7 @@ export interface HallOfFame {
   novelist: HallOfFameWinners;
   attendanceKing: HallOfFameWinners;
   checkInKing: HallOfFameWinners;
+  featuredMessageKing: HallOfFameWinners;
 }
 
 interface AwardsSectionProps {
@@ -127,6 +128,15 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
       titleClass: 'text-cyan-300',
       valuePrefix: '最长连击 ',
       delay: 2.1,
+    },
+    {
+      key: 'featuredMessageKing',
+      icon: '⭐',
+      title: '精华达人',
+      containerClass: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/30 backdrop-blur-md border border-yellow-500/30',
+      titleClass: 'text-yellow-300',
+      valuePrefix: '精华 ',
+      delay: 2.2,
     },
   ];
 

@@ -31,6 +31,7 @@ export interface UserStats {
   topic_participation_count: number;
   reply_received_count: number;
   longest_gap_break?: number;
+  featured_message_count?: number;
 }
 
 export interface User {
@@ -98,6 +99,8 @@ export interface UserMap {
     reply_received_count: number;
     withdrawn_message_count?: number;
     longest_gap_break?: number;
+    featured_message_count?: number;
+    user_id?: number;
   };
 }
 

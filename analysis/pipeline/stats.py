@@ -154,10 +154,11 @@ def compute_user_stats(
             "reply_sent": 0,
             "messages": [],
             "withdrawn": 0,
+            "featured_count": 0,
         }
     )
 
-    # Build seq -> message lookup for reply tracking
+    # Build seq -> message lookup for reply tracking and featured message tracking
     seq_to_msg: Dict[int, Dict] = {}
     for msg in enriched_messages:
         seq = msg.get("seq")
@@ -200,6 +201,16 @@ def compute_user_stats(
                 if target_user:
                     user_stats[target_user]["reply_received"] += 1
 
+    # Third pass: count featured messages from system messages
+    for msg in enriched_messages:
+        if msg.get("msg_type") == "system":
+            content_data = msg.get("content_data", {})
+            system_data = content_data.get("system", {})
+            if system_data.get("type") == "featured_message":
+                target_qq = system_data.get("target_qq")
+                if target_qq and target_qq in user_stats:
+                    user_stats[target_qq]["featured_count"] += 1
+
     # Compute longest_gap_break for each user
     result = {}
     for user_id, stats in user_stats.items():
@@ -224,6 +235,7 @@ def compute_user_stats(
             "reply_received_count": stats["reply_received"],
             "reply_sent_count": stats["reply_sent"],
             "withdrawn_message_count": stats["withdrawn"],
+            "featured_message_count": stats["featured_count"],
             "longest_gap_break_hours": round(longest_gap.total_seconds() / 3600, 1) if longest_gap else 0,
             "longest_gap_break_start": gap_start.isoformat(sep=" ") if gap_start else None,
             "longest_gap_break_end": gap_end.isoformat(sep=" ") if gap_end else None,

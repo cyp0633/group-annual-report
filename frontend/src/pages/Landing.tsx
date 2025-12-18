@@ -147,6 +147,20 @@ const Landing: React.FC = () => {
         })()
       : null;
 
+    // Featured Message King - Most featured messages
+    const featuredMessageKing = (() => {
+      const usersWithFeatured = Object.entries(users)
+        .map(([uid, user]) => ({ user_id: Number(uid), ...user }))
+        .filter((u) => (u.featured_message_count ?? 0) > 0);
+      if (usersWithFeatured.length === 0) return null;
+      return topTies(
+        usersWithFeatured,
+        (u) => u.featured_message_count,
+        'desc',
+        (a, b) => a === b
+      );
+    })();
+
     return {
       fastestResponder: fastestResponder
         ? fastestResponder.winners.map((w) => fmtUser(w.user_id, `${(w.median_reply_latency_seconds! / 60).toFixed(1)}分钟`))
@@ -186,6 +200,9 @@ const Landing: React.FC = () => {
         : null,
       checkInKing: checkInWinners
         ? checkInWinners.map((w) => fmtUser(Number(w.uid), `${w.streakDays}天`))
+        : null,
+      featuredMessageKing: featuredMessageKing
+        ? featuredMessageKing.winners.map((w) => fmtUser(w.user_id, `${w.featured_message_count}条`))
         : null,
     };
   }, [userMessagingStyle, socialCentrality, userPersona, users, userActivityMetrics, userCheckInStreakDays]);

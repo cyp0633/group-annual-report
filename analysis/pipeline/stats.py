@@ -859,7 +859,12 @@ def compute_user_messaging_style(
             chronotype_hour = weighted_sum / total_msgs
         else:
             chronotype_hour = 12.0  # Default to noon
-        
+
+        # 夜猫子比例: messages sent between 20:00-06:00 next day divided by total
+        night_window = list(range(20, 24)) + list(range(0, 6))
+        night_msgs = sum(active_hours[h] for h in night_window)
+        night_owl_ratio = night_msgs / total_msgs if total_msgs else 0.0
+
         # Label based on centroid
         if chronotype_hour < 6:
             chronotype_label = "Insomniac"
@@ -882,6 +887,7 @@ def compute_user_messaging_style(
             "max_consecutive_messages": max_consecutive,
             "chronotype_hour": round(chronotype_hour, 1),
             "chronotype_label": chronotype_label,
+            "night_owl_ratio": round(night_owl_ratio, 3),
         }
     
     return result
@@ -989,7 +995,8 @@ def compute_topic_loyalty_score(
     
     result = {}
     for user_id, topic_counts in user_topic_counts.items():
-        counts = sorted(topic_counts.values(), reverse=True)
+        # Sort ascending for stable Gini calculation in [0, 1]
+        counts = sorted(topic_counts.values())
         
         if not counts:
             result[user_id] = {
@@ -1003,12 +1010,9 @@ def compute_topic_loyalty_score(
         # Gini coefficient
         n = len(counts)
         total = sum(counts)
-        cumsum = 0
-        gini_sum = 0
-        for i, count in enumerate(counts):
-            cumsum += count
-            gini_sum += (2 * (i + 1) - n - 1) * count
-        gini = gini_sum / (n * total) if n > 0 and total > 0 else 0
+        weighted_sum = sum((i + 1) * count for i, count in enumerate(counts))
+        gini = (2 * weighted_sum) / (n * total) - (n + 1) / n if n > 0 and total > 0 else 0
+        gini = max(0.0, min(gini, 1.0))
         
         # Dominant topic
         dominant_topic_id = topic_counts.most_common(1)[0][0]

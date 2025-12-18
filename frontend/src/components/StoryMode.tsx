@@ -203,9 +203,9 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                  你是一位 <span className="font-bold text-emerald-400 text-3xl">{getStyleLabel(messagingStyle)}</span>
                </motion.p>
              </>
-           ) : (
-             <p className="text-gray-400">加载中...</p>
-           )}
+            ) : (
+              <p className="text-gray-400">加载中...</p>
+            )}
         </div>
       )
     },
@@ -281,9 +281,9 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
            <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">你的社交 DNA</h3>
            {messagingStyle && centrality && persona && loyalty ? (
              <>
-               <RadarChart 
+               <RadarChart
                  data={{
-                   "🌙 夜猫子": messagingStyle.chronotype_hour > 18 ? (messagingStyle.chronotype_hour - 18) / 6 : 0,
+                   "🌙 夜猫子": Math.min(Math.max(messagingStyle.night_owl_ratio ?? 0, 0), 1),
                    "🔥 发起者": Math.min(persona.firestarter_topics_count / 10, 1),
                    "💬 社交达人": Math.min(centrality.degree / 50, 1),
                    "⚡ 回复者": messagingStyle.median_reply_latency_seconds ? Math.max(0, 1 - messagingStyle.median_reply_latency_seconds / 600) : 0.5,

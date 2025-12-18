@@ -73,108 +73,120 @@ const Landing: React.FC = () => {
       return null;
     }
 
-    // Fastest Responder
-    const fastestResponder = Object.values(userMessagingStyle)
-      .filter(s => s.median_reply_latency_seconds !== null)
-      .sort((a, b) => (a.median_reply_latency_seconds || Infinity) - (b.median_reply_latency_seconds || Infinity))[0];
+    const EPS = 1e-12;
+    const nearlyEqual = (a: number, b: number) => Math.abs(a - b) <= EPS;
+
+    const topTies = <T,>(
+      items: T[],
+      score: (item: T) => number | null | undefined,
+      direction: 'asc' | 'desc',
+      isTie: (a: number, b: number) => boolean = nearlyEqual,
+    ): { bestScore: number; winners: T[] } | null => {
+      const scored = items
+        .map((item) => ({ item, s: score(item) }))
+        .filter((x): x is { item: T; s: number } => typeof x.s === 'number' && Number.isFinite(x.s));
+
+      if (scored.length === 0) return null;
+
+      scored.sort((a, b) => (direction === 'asc' ? a.s - b.s : b.s - a.s));
+      const bestScore = scored[0].s;
+      const winners = scored.filter((x) => isTie(x.s, bestScore)).map((x) => x.item);
+      return { bestScore, winners };
+    };
+
+    const fmtUser = (userId: number, value: string) => ({
+      userId,
+      nickname: users[userId]?.nickname || String(userId),
+      value,
+    });
+
+    // Fastest Responder (lowest median reply latency)
+    const fastestResponder = topTies(
+      Object.values(userMessagingStyle),
+      (s) => s.median_reply_latency_seconds,
+      'asc',
+    );
 
     // Most Influential (PageRank)
-    const mostInfluential = Object.values(socialCentrality)
-      .sort((a, b) => b.pagerank - a.pagerank)[0];
+    const mostInfluential = topTies(Object.values(socialCentrality), (s) => s.pagerank, 'desc');
 
     // Night Owl King
-    const nightOwlKing = Object.values(userMessagingStyle)
-      .filter(s => s.chronotype_label === "Night Owl")
-      .sort((a, b) => b.chronotype_hour - a.chronotype_hour)[0];
+    const nightOwlCandidates = Object.values(userMessagingStyle).filter((s) => s.chronotype_label === 'Night Owl');
+    const nightOwlKing = topTies(nightOwlCandidates, (s) => s.chronotype_hour, 'desc');
 
     // Conversation Architect (most firestarter topics)
-    const conversationArchitect = Object.values(userPersona)
-      .sort((a, b) => b.firestarter_topics_count - a.firestarter_topics_count)[0];
+    const conversationArchitect = topTies(Object.values(userPersona), (p) => p.firestarter_topics_count, 'desc', (a, b) => a === b);
 
     // Network Hub (Social Butterfly) - Highest degree
-    const networkHub = Object.values(socialCentrality)
-      .sort((a, b) => b.degree - a.degree)[0];
+    const networkHub = topTies(Object.values(socialCentrality), (s) => s.degree, 'desc', (a, b) => a === b);
 
     // Emoji Artist - Highest emoji count
-    const emojiArtist = Object.values(userMessagingStyle)
-      .sort((a, b) => b.emoji_count - a.emoji_count)[0];
+    const emojiArtist = topTies(Object.values(userMessagingStyle), (s) => s.emoji_count, 'desc', (a, b) => a === b);
 
     // The Inquisitor - Highest question rate
-    const inquisitor = Object.values(userMessagingStyle)
-      .sort((a, b) => b.question_rate - a.question_rate)[0];
+    const inquisitor = topTies(Object.values(userMessagingStyle), (s) => s.question_rate, 'desc');
 
     // The Novelist - Highest avg message length
-    const novelist = Object.values(userMessagingStyle)
-      .sort((a, b) => b.avg_message_length_words - a.avg_message_length_words)[0];
+    const novelist = topTies(Object.values(userMessagingStyle), (s) => s.avg_message_length_words, 'desc');
 
     // Attendance King - Max active days
     const attendanceKing = userActivityMetrics
-      ? Object.values(userActivityMetrics).sort((a, b) => (b.active_days - a.active_days) || (b.message_count - a.message_count))[0]
+      ? topTies(Object.values(userActivityMetrics), (m) => m.active_days, 'desc', (a, b) => a === b)
       : null;
 
-    // Check-In King - Longest consecutive active streak (from enriched_messages.jsonl)
-    const checkInWinner = userCheckInStreakDays
-      ? Object.entries(userCheckInStreakDays)
-          .map(([uid, streakDays]) => ({ uid, streakDays }))
-          .sort((a, b) => {
-            if (b.streakDays !== a.streakDays) return b.streakDays - a.streakDays;
-            const bMsg = users[b.uid]?.message_count ?? 0;
-            const aMsg = users[a.uid]?.message_count ?? 0;
-            return bMsg - aMsg;
-          })[0]
+    // Check-In King - Longest consecutive active streak
+    const checkInWinners = userCheckInStreakDays
+      ? (() => {
+          const entries = Object.entries(userCheckInStreakDays).map(([uid, streakDays]) => ({ uid, streakDays }));
+          if (entries.length === 0) return null;
+          const maxStreak = Math.max(...entries.map((e) => e.streakDays));
+          return entries
+            .filter((e) => e.streakDays === maxStreak)
+            // Stable display: higher message_count first
+            .sort((a, b) => (users[b.uid]?.message_count ?? 0) - (users[a.uid]?.message_count ?? 0));
+        })()
       : null;
 
     return {
-      fastestResponder: fastestResponder ? {
-        userId: fastestResponder.user_id,
-        nickname: users[fastestResponder.user_id]?.nickname || String(fastestResponder.user_id),
-        value: `${(fastestResponder.median_reply_latency_seconds! / 60).toFixed(1)}分钟`,
-      } : null,
-      mostInfluential: mostInfluential ? {
-        userId: mostInfluential.user_id,
-        nickname: users[mostInfluential.user_id]?.nickname || String(mostInfluential.user_id),
-        value: mostInfluential.pagerank.toFixed(2),
-      } : null,
-      nightOwlKing: nightOwlKing ? {
-        userId: nightOwlKing.user_id,
-        nickname: users[nightOwlKing.user_id]?.nickname || String(nightOwlKing.user_id),
-        value: `${Math.floor(nightOwlKing.chronotype_hour)}:${String(Math.round((nightOwlKing.chronotype_hour % 1) * 60)).padStart(2, '0')}`,
-      } : null,
-      conversationArchitect: conversationArchitect ? {
-        userId: conversationArchitect.user_id,
-        nickname: users[conversationArchitect.user_id]?.nickname || String(conversationArchitect.user_id),
-        value: `${conversationArchitect.firestarter_topics_count}个话题`,
-      } : null,
-      networkHub: networkHub ? {
-        userId: networkHub.user_id,
-        nickname: users[networkHub.user_id]?.nickname || String(networkHub.user_id),
-        value: `${networkHub.degree}个连接`,
-      } : null,
-      emojiArtist: emojiArtist ? {
-        userId: emojiArtist.user_id,
-        nickname: users[emojiArtist.user_id]?.nickname || String(emojiArtist.user_id),
-        value: `${emojiArtist.emoji_count}个表情`,
-      } : null,
-      inquisitor: inquisitor ? {
-        userId: inquisitor.user_id,
-        nickname: users[inquisitor.user_id]?.nickname || String(inquisitor.user_id),
-        value: `${inquisitor.question_rate.toFixed(1)}% 提问率`,
-      } : null,
-      novelist: novelist ? {
-        userId: novelist.user_id,
-        nickname: users[novelist.user_id]?.nickname || String(novelist.user_id),
-        value: `平均 ${novelist.avg_message_length_words.toFixed(1)} 字`,
-      } : null,
-      attendanceKing: attendanceKing ? {
-        userId: attendanceKing.user_id,
-        nickname: users[attendanceKing.user_id]?.nickname || String(attendanceKing.user_id),
-        value: `${attendanceKing.active_days}天`,
-      } : null,
-      checkInKing: checkInWinner ? {
-        userId: Number(checkInWinner.uid),
-        nickname: users[checkInWinner.uid]?.nickname || String(checkInWinner.uid),
-        value: `${checkInWinner.streakDays}天`,
-      } : null,
+      fastestResponder: fastestResponder
+        ? fastestResponder.winners.map((w) => fmtUser(w.user_id, `${(w.median_reply_latency_seconds! / 60).toFixed(1)}分钟`))
+        : null,
+      mostInfluential: mostInfluential
+        ? mostInfluential.winners.map((w) => fmtUser(w.user_id, w.pagerank.toFixed(2)))
+        : null,
+      nightOwlKing: nightOwlKing
+        ? nightOwlKing.winners.map((w) =>
+            fmtUser(
+              w.user_id,
+              `${Math.floor(w.chronotype_hour)}:${String(Math.round((w.chronotype_hour % 1) * 60)).padStart(2, '0')}`,
+            ),
+          )
+        : null,
+      conversationArchitect: conversationArchitect
+        ? conversationArchitect.winners.map((w) => fmtUser(w.user_id, `${w.firestarter_topics_count}个话题`))
+        : null,
+      networkHub: networkHub
+        ? networkHub.winners.map((w) => fmtUser(w.user_id, `${w.degree}个连接`))
+        : null,
+      emojiArtist: emojiArtist
+        ? emojiArtist.winners.map((w) => fmtUser(w.user_id, `${w.emoji_count}个表情`))
+        : null,
+      inquisitor: inquisitor
+        ? inquisitor.winners.map((w) => fmtUser(w.user_id, `${w.question_rate.toFixed(1)}% 提问率`))
+        : null,
+      novelist: novelist
+        ? novelist.winners.map((w) => fmtUser(w.user_id, `平均 ${w.avg_message_length_words.toFixed(1)} 字`))
+        : null,
+      attendanceKing: attendanceKing
+        ? attendanceKing.winners
+            // Stable display: higher message_count first
+            .slice()
+            .sort((a, b) => (users[b.user_id]?.message_count ?? 0) - (users[a.user_id]?.message_count ?? 0))
+            .map((w) => fmtUser(w.user_id, `${w.active_days}天`))
+        : null,
+      checkInKing: checkInWinners
+        ? checkInWinners.map((w) => fmtUser(Number(w.uid), `${w.streakDays}天`))
+        : null,
     };
   }, [userMessagingStyle, socialCentrality, userPersona, users, userActivityMetrics, userCheckInStreakDays]);
 

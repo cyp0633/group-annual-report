@@ -7,17 +7,19 @@ export interface HallOfFameEntry {
   value: string; // already formatted (e.g., '1.5分钟', '平均 8.7 字')
 }
 
+export type HallOfFameWinners = HallOfFameEntry | HallOfFameEntry[] | null;
+
 export interface HallOfFame {
-  fastestResponder: HallOfFameEntry | null;
-  mostInfluential: HallOfFameEntry | null;
-  nightOwlKing: HallOfFameEntry | null;
-  conversationArchitect: HallOfFameEntry | null;
-  networkHub: HallOfFameEntry | null;
-  emojiArtist: HallOfFameEntry | null;
-  inquisitor: HallOfFameEntry | null;
-  novelist: HallOfFameEntry | null;
-  attendanceKing: HallOfFameEntry | null;
-  checkInKing: HallOfFameEntry | null;
+  fastestResponder: HallOfFameWinners;
+  mostInfluential: HallOfFameWinners;
+  nightOwlKing: HallOfFameWinners;
+  conversationArchitect: HallOfFameWinners;
+  networkHub: HallOfFameWinners;
+  emojiArtist: HallOfFameWinners;
+  inquisitor: HallOfFameWinners;
+  novelist: HallOfFameWinners;
+  attendanceKing: HallOfFameWinners;
+  checkInKing: HallOfFameWinners;
 }
 
 interface AwardsSectionProps {
@@ -26,6 +28,11 @@ interface AwardsSectionProps {
 
 const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
   if (!hallOfFame) return null;
+
+  const normalizeWinners = (winners: HallOfFameWinners): HallOfFameEntry[] => {
+    if (!winners) return [];
+    return Array.isArray(winners) ? winners : [winners];
+  };
 
   const awardConfigs: Array<{
     key: keyof HallOfFame;
@@ -125,11 +132,11 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
 
   const items = awardConfigs
     .map((cfg) => {
-      const entry = hallOfFame[cfg.key];
-      if (!entry) return null;
-      return { cfg, entry };
+      const winners = normalizeWinners(hallOfFame[cfg.key]);
+      if (winners.length === 0) return null;
+      return { cfg, winners };
     })
-    .filter(Boolean) as Array<{ cfg: typeof awardConfigs[number]; entry: HallOfFameEntry }>;
+    .filter(Boolean) as Array<{ cfg: typeof awardConfigs[number]; winners: HallOfFameEntry[] }>;
 
   if (items.length === 0) return null;
 
@@ -145,7 +152,7 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
       </motion.h2>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">
-        {items.map(({ cfg, entry }) => (
+        {items.map(({ cfg, winners }) => (
           <motion.div
             key={cfg.key}
             initial={{ opacity: 0, scale: 0.9 }}
@@ -155,8 +162,26 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
           >
             <div className="text-4xl mb-3">{cfg.icon}</div>
             <div className={`text-lg font-bold mb-2 ${cfg.titleClass}`}>{cfg.title}</div>
-            <div className="text-2xl font-black text-white mb-1">{entry.nickname}</div>
-            <div className="text-sm text-gray-400">{cfg.valuePrefix ? `${cfg.valuePrefix}${entry.value}` : entry.value}</div>
+
+            {winners.length === 1 ? (
+              <>
+                <div className="text-2xl font-black text-white mb-1">{winners[0].nickname}</div>
+                <div className="text-sm text-gray-400">
+                  {cfg.valuePrefix ? `${cfg.valuePrefix}${winners[0].value}` : winners[0].value}
+                </div>
+              </>
+            ) : (
+              <div className="mt-1 space-y-3">
+                {winners.map((winner) => (
+                  <div key={winner.userId}>
+                    <div className="text-lg font-black text-white leading-tight">{winner.nickname}</div>
+                    <div className="text-xs text-gray-400">
+                      {cfg.valuePrefix ? `${cfg.valuePrefix}${winner.value}` : winner.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </motion.div>
         ))}
       </div>

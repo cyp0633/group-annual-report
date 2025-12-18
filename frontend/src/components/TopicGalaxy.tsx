@@ -89,10 +89,10 @@ const TopicGalaxy: React.FC<TopicGalaxyProps> = ({ topics }) => {
     };
   }, [topics]);
 
-  const onChartClick = (_params: any) => {
-    // Navigate to timeline with topic ID param (future work: scroll to topic)
-    // navigate(`/timeline?topic=${params.data.value[4]}`);
-    navigate('/timeline');
+  const onChartClick = (params: any) => {
+    // Navigate to timeline with topic ID to scroll to that topic
+    const topicId = params.data.value[4];
+    navigate(`/timeline?topic_id=${topicId}`);
   };
 
   return (

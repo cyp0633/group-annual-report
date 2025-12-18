@@ -15,6 +15,7 @@ const Timeline: React.FC = () => {
   const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
   const [filteredDate, setFilteredDate] = useState<string | null>(null);
   const monthRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const topicRefs = useRef<Record<number, HTMLDivElement | null>>({});
   
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -31,9 +32,24 @@ const Timeline: React.FC = () => {
       if (topicId) {
         const topic = timeline.find(t => t.topic_id === Number(topicId));
         if (topic) {
-          setSelectedTopic(topic);
-          // Also expand the month if needed and scroll?
-          // That's complex, maybe later. Modal is enough.
+          // Expand the month containing this topic
+          const date = new Date(topic.start_ts);
+          const monthKey = `${date.getFullYear()}年${date.getMonth() + 1}月`;
+          setExpandedMonths(prev => ({ ...prev, [monthKey]: true }));
+          
+          // Scroll to the topic after a short delay to ensure DOM is ready
+          setTimeout(() => {
+            const topicEl = topicRefs.current[Number(topicId)];
+            if (topicEl) {
+              const y = topicEl.getBoundingClientRect().top + window.scrollY - 120;
+              window.scrollTo({ top: y, behavior: 'smooth' });
+              
+              // Open the modal after scrolling
+              setTimeout(() => {
+                setSelectedTopic(topic);
+              }, 500);
+            }
+          }, 100);
         }
       }
     }
@@ -55,9 +71,13 @@ const Timeline: React.FC = () => {
     const groups: Record<string, Topic[]> = {};
     const sorted = [...timeline].sort((a, b) => new Date(a.start_ts).getTime() - new Date(b.start_ts).getTime());
     
-    // Filter by date if filteredDate is set
+    // Filter by date if filteredDate is set - check if the date falls within the topic's date range
     const filtered = filteredDate 
-      ? sorted.filter(topic => topic.start_ts.startsWith(filteredDate))
+      ? sorted.filter(topic => {
+          const topicStart = topic.start_ts.split('T')[0]; // Get date part only
+          const topicEnd = topic.end_ts.split('T')[0];
+          return filteredDate >= topicStart && filteredDate <= topicEnd;
+        })
       : sorted;
     
     filtered.forEach(topic => {
@@ -95,6 +115,8 @@ const Timeline: React.FC = () => {
     return `${year}-${month}`;
   };
 
+  const monthList = Object.keys(groupedTimeline);
+
   return (
     <div className="min-h-screen bg-slate-950 text-white font-sans selection:bg-cyan-500/30">
       {/* Navbar */}
@@ -108,6 +130,26 @@ const Timeline: React.FC = () => {
           <Link to="/report" className="hover:text-white transition-colors">我的报告</Link>
         </div>
       </nav>
+
+      {/* Month Navigation Sidebar - only visible on large screens */}
+      {monthList.length > 0 && (
+        <aside className="hidden xl:block fixed left-8 top-32 z-40 w-40">
+          <div className="bg-black/60 backdrop-blur-md border border-white/10 rounded-xl p-4 shadow-xl">
+            <h3 className="text-xs font-mono text-gray-400 mb-3 uppercase tracking-wider">月份导航</h3>
+            <div className="space-y-1">
+              {monthList.map((month) => (
+                <button
+                  key={month}
+                  onClick={() => scrollToMonth(month)}
+                  className="block w-full text-left text-sm text-gray-300 hover:text-cyan-400 hover:bg-cyan-950/30 px-2 py-1.5 rounded transition-colors"
+                >
+                  {month}
+                </button>
+              ))}
+            </div>
+          </div>
+        </aside>
+      )}
 
       <div className="container mx-auto px-4 pt-24 pb-20 max-w-4xl">
         
@@ -163,11 +205,15 @@ const Timeline: React.FC = () => {
                 className="relative" 
                 ref={el => { monthRefs.current[month] = el; }}
               >
-                {/* Month Header - Sticky */}
+                {/* Month Header - Sticky and Clickable */}
                 <div className="sticky top-20 z-40 mb-8 pointer-events-none">
-                  <div className="inline-block pointer-events-auto bg-cyan-950/90 backdrop-blur text-cyan-400 px-4 py-1 rounded-full text-sm font-mono border border-cyan-500/30 shadow-[0_0_15px_rgba(34,211,238,0.2)]">
+                  <button 
+                    onClick={() => scrollToMonth(month)}
+                    className="inline-block pointer-events-auto bg-cyan-950/90 backdrop-blur text-cyan-400 px-4 py-1 rounded-full text-sm font-mono border border-cyan-500/30 shadow-[0_0_15px_rgba(34,211,238,0.2)] hover:bg-cyan-900/90 hover:shadow-[0_0_20px_rgba(34,211,238,0.4)] transition-all cursor-pointer"
+                    title="回到月初"
+                  >
                     {month}
-                  </div>
+                  </button>
                 </div>
 
                 {/* Timeline Line */}
@@ -189,13 +235,14 @@ const Timeline: React.FC = () => {
                     </div>
                   )}
                   {displayTopics.map((topic, idx) => (
-                    <TimelineItem 
-                      key={topic.topic_id} 
-                      topic={topic} 
-                      users={users} 
-                      index={idx}
-                      onClick={handleSelectTopic}
-                    />
+                    <div key={topic.topic_id} ref={el => { topicRefs.current[topic.topic_id] = el; }}>
+                      <TimelineItem 
+                        topic={topic} 
+                        users={users} 
+                        index={idx}
+                        onClick={handleSelectTopic}
+                      />
+                    </div>
                   ))}
 
                   {/* Minor Topics Expansion */}
@@ -214,9 +261,12 @@ const Timeline: React.FC = () => {
                      <div className="space-y-3 pl-4 border-l border-white/5 animate-in fade-in slide-in-from-top-4 duration-500 mt-4">
                         <div className="text-[10px] font-mono text-gray-600 mb-2 uppercase tracking-wider">其他话题</div>
                         {minorTopics.map((topic, idx) => (
-                          <div key={topic.topic_id} className="opacity-60 hover:opacity-100 transition-opacity">
+                          <div 
+                            key={topic.topic_id} 
+                            className="opacity-60 hover:opacity-100 transition-opacity"
+                            ref={el => { topicRefs.current[topic.topic_id] = el; }}
+                          >
                               <TimelineItem 
-                                key={topic.topic_id} 
                                 topic={topic} 
                                 users={users} 
                                 index={idx + 100} 

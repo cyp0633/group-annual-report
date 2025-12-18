@@ -166,6 +166,90 @@ def parse_featured_notice(raw_notice, nickname_to_qq):
     }
 
 
+def _extract_seq_from_text(text):
+    match = re.search(r"seq=([0-9]+)", text) if text else None
+    return int(match.group(1)) if match else None
+
+
+def parse_withdraw_notice(raw_notice, nickname_to_qq):
+    """尝试从系统提示中提取撤回消息事件"""
+    if not raw_notice:
+        return None
+
+    notice_json = None
+    if isinstance(raw_notice, dict):
+        notice_json = raw_notice
+    elif isinstance(raw_notice, str):
+        try:
+            notice_json = json.loads(raw_notice)
+        except Exception:
+            notice_json = None
+
+    actor_nickname = None
+    actor_qq = None
+    target_seq = None
+    text_concat = ""
+
+    if isinstance(notice_json, dict):
+        items = notice_json.get("items") or []
+        texts = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if not actor_nickname and item.get("type") == "qq":
+                actor_nickname = item.get("nm")
+                actor_qq = item.get("uin") or item.get("uid")
+
+            param = item.get("param") or {}
+            if isinstance(param, dict) and not target_seq and param.get("seq"):
+                try:
+                    target_seq = int(param.get("seq"))
+                except Exception:
+                    target_seq = param.get("seq")
+
+            txt = item.get("txt")
+            if txt:
+                txt_str = str(txt)
+                texts.append(txt_str)
+                if not target_seq:
+                    seq_from_txt = _extract_seq_from_text(txt_str)
+                    if seq_from_txt:
+                        target_seq = seq_from_txt
+
+        text_concat = "".join(texts)
+    else:
+        raw_str = str(raw_notice)
+        if "撤回" not in raw_str:
+            return None
+
+        text_concat = raw_str
+        nick_match = re.search(r'nm="([^"]+)"', raw_str)
+        if nick_match:
+            actor_nickname = nick_match.group(1)
+
+        qq_match = re.search(r'(?:ext_uin|uin)="([0-9]+)"', raw_str)
+        if qq_match:
+            actor_qq = qq_match.group(1)
+
+        seq_from_txt = _extract_seq_from_text(raw_str)
+        if seq_from_txt:
+            target_seq = seq_from_txt
+
+    if "撤回" not in text_concat:
+        return None
+
+    if actor_nickname and not actor_qq:
+        actor_qq = nickname_to_qq.get(actor_nickname)
+
+    return {
+        "type": "withdraw_notice",
+        "actor_nickname": actor_nickname,
+        "actor_qq": actor_qq,
+        "target_seq": target_seq,
+        "text": text_concat,
+    }
+
+
 def _detect_source_from_url(url):
     if not url:
         return None
@@ -295,7 +379,14 @@ def replace_at_mentions(content, nickname_to_qq):
     return result
 
 
-def fetch_messages(db_path, group_id, start_time=None, end_time=None):
+def fetch_messages(
+    db_path,
+    group_id,
+    start_time=None,
+    end_time=None,
+    parse_share=True,
+    parse_system=True,
+):
     """从数据库中获取消息"""
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
@@ -425,83 +516,107 @@ def fetch_messages(db_path, group_id, start_time=None, end_time=None):
 
                         elif m_type == 8:  # 提示/灰条
                             notice = single_msg.noticeInfo or single_msg.noticeInfo2
-                            featured_info = parse_featured_notice(
-                                notice, nickname_to_qq
-                            )
-
-                            if featured_info:
-                                nickname = featured_info.get("target_nickname")
-                                content_segments.append(
-                                    f"<精华消息: {nickname}>" if nickname else "<精华消息>"
+                            if parse_system:
+                                featured_info = parse_featured_notice(
+                                    notice, nickname_to_qq
                                 )
-                                primary_type = "system"
-                                content_data["system"] = featured_info
+                                withdraw_info = parse_withdraw_notice(
+                                    notice, nickname_to_qq
+                                )
+
+                                if featured_info:
+                                    nickname = featured_info.get("target_nickname")
+                                    content_segments.append(
+                                        f"<精华消息: {nickname}>" if nickname else "<精华消息>"
+                                    )
+                                    primary_type = "system"
+                                    content_data["system"] = featured_info
+                                elif withdraw_info:
+                                    actor = withdraw_info.get("actor_nickname")
+                                    content_segments.append(
+                                        f"<撤回消息: {actor}>" if actor else "<撤回消息>"
+                                    )
+                                    primary_type = "system"
+                                    content_data["system"] = withdraw_info
+                                else:
+                                    # 保留未知系统提示的原始内容
+                                    content_segments.append(notice or "<系统消息>")
+                                    primary_type = "system"
+                                    content_data["system_raw"] = notice
                             else:
-                                # discard non-featured system notices
-                                skip_message = True
-                                break
+                                # 关闭系统解析时保留原始内容
+                                content_segments.append(notice or "<系统消息>")
+                                primary_type = "system"
+                                content_data["system_raw"] = notice
 
                         elif m_type == 10:  # 应用/卡片/分享
-                            multi_msg_info = parse_multi_msg_application(
-                                single_msg.applicationMessage
-                            )
-
-                            if multi_msg_info:
-                                summary = multi_msg_info.get("summary") or "[聊天记录]"
-                                content_segments.append(f"<聊天记录: {summary}>")
-                                primary_type = "share"
-
-                                preview_payload = {
-                                    "summary": summary,
-                                    "source": multi_msg_info.get("source"),
-                                    "count": multi_msg_info.get("count"),
-                                    "preview": multi_msg_info.get("preview"),
-                                }
-                                app_msg_content = json.dumps(
-                                    preview_payload, ensure_ascii=False
+                            if not parse_share:
+                                content_segments.append(
+                                    single_msg.applicationMessage or "<应用消息>"
                                 )
-
-                                content_data["share"] = {
-                                    "title": summary,
-                                    "source": "chat_history",
-                                    "app_msg": app_msg_content,
-                                }
+                                primary_type = "share"
+                                content_data["share_raw"] = single_msg.applicationMessage
                             else:
-                                share_info = parse_share_application(
+                                multi_msg_info = parse_multi_msg_application(
                                     single_msg.applicationMessage
                                 )
 
-                                if share_info:
-                                    title = share_info.get("title")
-                                    source = share_info.get("source")
-                                    content_segments.append(
-                                        f"<分享: {title}>" if title else "<分享>"
-                                    )
+                                if multi_msg_info:
+                                    summary = multi_msg_info.get("summary") or "[聊天记录]"
+                                    content_segments.append(f"<聊天记录: {summary}>")
                                     primary_type = "share"
-                                    content_data["share"] = {
-                                        "title": title,
-                                        "source": source,
-                                        "app_msg": share_info.get("app_msg"),
-                                    }
-                                else:
-                                    ark_title = extract_ark_content(
-                                        single_msg.applicationMessage
-                                    )
-                                    if ark_title:
-                                        content_segments.append(f"<分享: {ark_title}>")
-                                    else:
-                                        content_segments.append("<分享>")
 
-                                    primary_type = "share"
-                                    app_msg_content = (
-                                        single_msg.applicationMessage
-                                        if single_msg.applicationMessage
-                                        else None
+                                    preview_payload = {
+                                        "summary": summary,
+                                        "source": multi_msg_info.get("source"),
+                                        "count": multi_msg_info.get("count"),
+                                        "preview": multi_msg_info.get("preview"),
+                                    }
+                                    app_msg_content = json.dumps(
+                                        preview_payload, ensure_ascii=False
                                     )
+
                                     content_data["share"] = {
-                                        "title": ark_title,
+                                        "title": summary,
+                                        "source": "chat_history",
                                         "app_msg": app_msg_content,
                                     }
+                                else:
+                                    share_info = parse_share_application(
+                                        single_msg.applicationMessage
+                                    )
+
+                                    if share_info:
+                                        title = share_info.get("title")
+                                        source = share_info.get("source")
+                                        content_segments.append(
+                                            f"<分享: {title}>" if title else "<分享>"
+                                        )
+                                        primary_type = "share"
+                                        content_data["share"] = {
+                                            "title": title,
+                                            "source": source,
+                                            "app_msg": share_info.get("app_msg"),
+                                        }
+                                    else:
+                                        ark_title = extract_ark_content(
+                                            single_msg.applicationMessage
+                                        )
+                                        if ark_title:
+                                            content_segments.append(f"<分享: {ark_title}>")
+                                        else:
+                                            content_segments.append("<分享>")
+
+                                        primary_type = "share"
+                                        app_msg_content = (
+                                            single_msg.applicationMessage
+                                            if single_msg.applicationMessage
+                                            else None
+                                        )
+                                        content_data["share"] = {
+                                            "title": ark_title,
+                                            "app_msg": app_msg_content,
+                                        }
 
                         elif m_type == 26:  # 动态消息
                             feed_title = single_msg.feedTitle.text
@@ -565,10 +680,30 @@ def main():
     parser.add_argument("--start", type=int, help="Start timestamp (optional)")
     parser.add_argument("--end", type=int, help="End timestamp (optional)")
     parser.add_argument("--output", help="Output JSON file path (optional)")
+    parser.add_argument(
+        "--no-parse-share",
+        dest="parse_share",
+        action="store_false",
+        help="Do not parse share/application messages; keep raw content",
+    )
+    parser.add_argument(
+        "--no-parse-system",
+        dest="parse_system",
+        action="store_false",
+        help="Do not parse system/notice messages; keep raw content",
+    )
+    parser.set_defaults(parse_share=True, parse_system=True)
 
     args = parser.parse_args()
 
-    messages = fetch_messages(args.db_path, args.group_id, args.start, args.end)
+    messages = fetch_messages(
+        args.db_path,
+        args.group_id,
+        args.start,
+        args.end,
+        parse_share=args.parse_share,
+        parse_system=args.parse_system,
+    )
 
     # 将结果转换为JSON
     output = {"group_id": args.group_id, "messages": messages}

@@ -1,0 +1,147 @@
+import React from 'react';
+import { motion } from 'framer-motion';
+
+export interface HallOfFameEntry {
+  userId: number;
+  nickname: string;
+  value: string; // already formatted (e.g., '1.5分钟', '平均 8.7 字')
+}
+
+export interface HallOfFame {
+  fastestResponder: HallOfFameEntry | null;
+  mostInfluential: HallOfFameEntry | null;
+  nightOwlKing: HallOfFameEntry | null;
+  conversationArchitect: HallOfFameEntry | null;
+  networkHub: HallOfFameEntry | null;
+  emojiArtist: HallOfFameEntry | null;
+  inquisitor: HallOfFameEntry | null;
+  novelist: HallOfFameEntry | null;
+}
+
+interface AwardsSectionProps {
+  hallOfFame: HallOfFame | null;
+}
+
+const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
+  if (!hallOfFame) return null;
+
+  const awardConfigs: Array<{
+    key: keyof HallOfFame;
+    icon: string;
+    title: string;
+    containerClass: string;
+    titleClass: string;
+    valuePrefix?: string;
+    delay: number;
+  }> = [
+    {
+      key: 'fastestResponder',
+      icon: '⚡',
+      title: '最快响应者',
+      containerClass: 'bg-gradient-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30',
+      titleClass: 'text-cyan-400',
+      delay: 1.2,
+    },
+    {
+      key: 'mostInfluential',
+      icon: '👑',
+      title: '最具影响力',
+      containerClass: 'bg-gradient-to-br from-purple-900/30 to-pink-900/30 backdrop-blur-md border border-purple-500/30',
+      titleClass: 'text-purple-400',
+      valuePrefix: '影响力 ',
+      delay: 1.3,
+    },
+    {
+      key: 'nightOwlKing',
+      icon: '🌙',
+      title: '夜猫子之王',
+      containerClass: 'bg-gradient-to-br from-indigo-900/30 to-slate-900/30 backdrop-blur-md border border-indigo-500/30',
+      titleClass: 'text-indigo-400',
+      valuePrefix: '活跃时段 ',
+      delay: 1.4,
+    },
+    {
+      key: 'conversationArchitect',
+      icon: '🔥',
+      title: '话题建筑师',
+      containerClass: 'bg-gradient-to-br from-orange-900/30 to-red-900/30 backdrop-blur-md border border-orange-500/30',
+      titleClass: 'text-orange-400',
+      valuePrefix: '发起 ',
+      delay: 1.5,
+    },
+    {
+      key: 'networkHub',
+      icon: '🕸️',
+      title: '社交枢纽',
+      containerClass: 'bg-gradient-to-br from-blue-900/30 to-indigo-900/30 backdrop-blur-md border border-blue-500/30',
+      titleClass: 'text-blue-400',
+      delay: 1.6,
+    },
+    {
+      key: 'emojiArtist',
+      icon: '🎨',
+      title: '表情艺术家',
+      containerClass: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/30 backdrop-blur-md border border-yellow-500/30',
+      titleClass: 'text-yellow-400',
+      delay: 1.7,
+    },
+    {
+      key: 'inquisitor',
+      icon: '❓',
+      title: '好奇宝宝',
+      containerClass: 'bg-gradient-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30',
+      titleClass: 'text-pink-400',
+      delay: 1.8,
+    },
+    {
+      key: 'novelist',
+      icon: '📖',
+      title: '长文小说家',
+      containerClass: 'bg-gradient-to-br from-green-900/30 to-emerald-900/30 backdrop-blur-md border border-green-500/30',
+      titleClass: 'text-green-400',
+      delay: 1.9,
+    },
+  ];
+
+  const items = awardConfigs
+    .map((cfg) => {
+      const entry = hallOfFame[cfg.key];
+      if (!entry) return null;
+      return { cfg, entry };
+    })
+    .filter(Boolean) as Array<{ cfg: typeof awardConfigs[number]; entry: HallOfFameEntry }>;
+
+  if (items.length === 0) return null;
+
+  return (
+    <section className="mt-16 pointer-events-auto">
+      <motion.h2 
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: 1.1 }}
+        className="text-3xl font-bold mb-8 text-center text-transparent bg-clip-text bg-linear-to-r from-yellow-400 to-orange-500"
+      >
+        🏆 名人堂
+      </motion.h2>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">
+        {items.map(({ cfg, entry }) => (
+          <motion.div
+            key={cfg.key}
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ delay: cfg.delay }}
+            className={`${cfg.containerClass} rounded-xl p-6 text-center hover:scale-105 transition-transform`}
+          >
+            <div className="text-4xl mb-3">{cfg.icon}</div>
+            <div className={`text-lg font-bold mb-2 ${cfg.titleClass}`}>{cfg.title}</div>
+            <div className="text-2xl font-black text-white mb-1">{entry.nickname}</div>
+            <div className="text-sm text-gray-400">{cfg.valuePrefix ? `${cfg.valuePrefix}${entry.value}` : entry.value}</div>
+          </motion.div>
+        ))}
+      </div>
+    </section>
+  );
+};
+
+export default AwardsSection;

@@ -3,6 +3,7 @@ import { useData } from '../contexts/DataContext';
 import { Link } from 'react-router-dom';
 import TopicGalaxy from '../components/TopicGalaxy';
 import MediaStatsSection from '../components/viz/MediaStatsSection';
+import AwardsSection from '../components/viz/AwardsSection';
 import { useInView, useMotionValue, useSpring, motion } from 'framer-motion';
 
 const AnimatedNumber = ({ value }: { value: number }) => {
@@ -84,6 +85,22 @@ const Landing: React.FC = () => {
     const conversationArchitect = Object.values(userPersona)
       .sort((a, b) => b.firestarter_topics_count - a.firestarter_topics_count)[0];
 
+    // Network Hub (Social Butterfly) - Highest degree
+    const networkHub = Object.values(socialCentrality)
+      .sort((a, b) => b.degree - a.degree)[0];
+
+    // Emoji Artist - Highest emoji count
+    const emojiArtist = Object.values(userMessagingStyle)
+      .sort((a, b) => b.emoji_count - a.emoji_count)[0];
+
+    // The Inquisitor - Highest question rate
+    const inquisitor = Object.values(userMessagingStyle)
+      .sort((a, b) => b.question_rate - a.question_rate)[0];
+
+    // The Novelist - Highest avg message length
+    const novelist = Object.values(userMessagingStyle)
+      .sort((a, b) => b.avg_message_length_words - a.avg_message_length_words)[0];
+
     return {
       fastestResponder: fastestResponder ? {
         userId: fastestResponder.user_id,
@@ -104,6 +121,26 @@ const Landing: React.FC = () => {
         userId: conversationArchitect.user_id,
         nickname: users[conversationArchitect.user_id]?.nickname || String(conversationArchitect.user_id),
         value: `${conversationArchitect.firestarter_topics_count}个话题`,
+      } : null,
+      networkHub: networkHub ? {
+        userId: networkHub.user_id,
+        nickname: users[networkHub.user_id]?.nickname || String(networkHub.user_id),
+        value: `${networkHub.degree}个连接`,
+      } : null,
+      emojiArtist: emojiArtist ? {
+        userId: emojiArtist.user_id,
+        nickname: users[emojiArtist.user_id]?.nickname || String(emojiArtist.user_id),
+        value: `${emojiArtist.emoji_count}个表情`,
+      } : null,
+      inquisitor: inquisitor ? {
+        userId: inquisitor.user_id,
+        nickname: users[inquisitor.user_id]?.nickname || String(inquisitor.user_id),
+        value: `${inquisitor.question_rate.toFixed(1)}% 提问率`,
+      } : null,
+      novelist: novelist ? {
+        userId: novelist.user_id,
+        nickname: users[novelist.user_id]?.nickname || String(novelist.user_id),
+        value: `平均 ${novelist.avg_message_length_words.toFixed(1)} 字`,
       } : null,
     };
   }, [userMessagingStyle, socialCentrality, userPersona, users]);
@@ -290,77 +327,8 @@ const Landing: React.FC = () => {
           </div>
         )}
 
-        {/* Hall of Fame */}
-        {hallOfFame && (
-          <div className="mt-16 pointer-events-auto">
-            <motion.h2 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 1.1 }}
-              className="text-3xl font-bold mb-8 text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500"
-            >
-              🏆 名人堂
-            </motion.h2>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">
-              {hallOfFame.fastestResponder && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 1.2 }}
-                  className="bg-gradient-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30 rounded-xl p-6 text-center hover:scale-105 transition-transform"
-                >
-                  <div className="text-4xl mb-3">⚡</div>
-                  <div className="text-lg font-bold text-cyan-400 mb-2">最快响应者</div>
-                  <div className="text-2xl font-black text-white mb-1">{hallOfFame.fastestResponder.nickname}</div>
-                  <div className="text-sm text-gray-400">{hallOfFame.fastestResponder.value}</div>
-                </motion.div>
-              )}
-              
-              {hallOfFame.mostInfluential && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 1.3 }}
-                  className="bg-gradient-to-br from-purple-900/30 to-pink-900/30 backdrop-blur-md border border-purple-500/30 rounded-xl p-6 text-center hover:scale-105 transition-transform"
-                >
-                  <div className="text-4xl mb-3">👑</div>
-                  <div className="text-lg font-bold text-purple-400 mb-2">最具影响力</div>
-                  <div className="text-2xl font-black text-white mb-1">{hallOfFame.mostInfluential.nickname}</div>
-                  <div className="text-sm text-gray-400">影响力 {hallOfFame.mostInfluential.value}</div>
-                </motion.div>
-              )}
-              
-              {hallOfFame.nightOwlKing && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 1.4 }}
-                  className="bg-gradient-to-br from-indigo-900/30 to-slate-900/30 backdrop-blur-md border border-indigo-500/30 rounded-xl p-6 text-center hover:scale-105 transition-transform"
-                >
-                  <div className="text-4xl mb-3">🌙</div>
-                  <div className="text-lg font-bold text-indigo-400 mb-2">夜猫子之王</div>
-                  <div className="text-2xl font-black text-white mb-1">{hallOfFame.nightOwlKing.nickname}</div>
-                  <div className="text-sm text-gray-400">活跃时段 {hallOfFame.nightOwlKing.value}</div>
-                </motion.div>
-              )}
-              
-              {hallOfFame.conversationArchitect && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 1.5 }}
-                  className="bg-gradient-to-br from-orange-900/30 to-red-900/30 backdrop-blur-md border border-orange-500/30 rounded-xl p-6 text-center hover:scale-105 transition-transform"
-                >
-                  <div className="text-4xl mb-3">🔥</div>
-                  <div className="text-lg font-bold text-orange-400 mb-2">话题建筑师</div>
-                  <div className="text-2xl font-black text-white mb-1">{hallOfFame.conversationArchitect.nickname}</div>
-                  <div className="text-sm text-gray-400">发起 {hallOfFame.conversationArchitect.value}</div>
-                </motion.div>
-              )}
-            </div>
-          </div>
-        )}
+        {/* Hall of Fame (抽象为组件) */}
+        {hallOfFame && <AwardsSection hallOfFame={hallOfFame} />}
 
         {/* Monthly "屁话王" */}
         {monthlyPihuawang && monthlyPihuawang.length > 0 && (

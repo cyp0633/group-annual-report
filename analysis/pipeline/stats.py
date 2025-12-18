@@ -1291,7 +1291,7 @@ def compute_media_stats(
         "voice": {"count": 0, "total_duration": 0, "max_duration": 0, "timestamps": []},
         "share": {"count": 0, "platforms": [], "timestamps": []},
         "image": {"count": 0, "timestamps": []},
-        "file": {"count": 0, "total_size": 0, "types": [], "filenames": []},
+        "file": {"count": 0, "total_size": 0, "types": [], "filenames": [], "academic_count": 0},
     })
     
     def _detect_source_from_url(url: str) -> str:
@@ -1440,6 +1440,7 @@ def compute_media_stats(
             file_data = msg.get("content_data", {}).get("file", {})
             file_size = file_data.get("size", 0)
             file_name = file_data.get("name", "")
+            file_ext = Path(file_name).suffix.lower() if file_name else ""
             
             # 全局
             global_stats["file_total"] += 1
@@ -1451,6 +1452,8 @@ def compute_media_stats(
             if file_name:
                 user_media_stats[user_id]["file"]["types"].append(Path(file_name).suffix)
                 user_media_stats[user_id]["file"]["filenames"].append(file_name)
+            if file_ext in [".pdf", ".doc", ".docx", ".zip"]:
+                user_media_stats[user_id]["file"]["academic_count"] += 1
     
     # 计算全局奖项 (TOP 3，仅昵称和数量)
     voice_ranking = sorted(
@@ -1470,6 +1473,11 @@ def compute_media_stats(
     
     file_ranking = sorted(
         [(uid, data["file"]["count"]) for uid, data in user_media_stats.items() if data["file"]["count"] > 0],
+        key=lambda x: x[1], reverse=True
+    )[:3]
+
+    academic_file_ranking = sorted(
+        [(uid, data["file"].get("academic_count", 0)) for uid, data in user_media_stats.items() if data["file"].get("academic_count", 0) > 0],
         key=lambda x: x[1], reverse=True
     )[:3]
     
@@ -1530,6 +1538,7 @@ def compute_media_stats(
             "image_top3": image_ranking,
             "share_top3": share_ranking,
             "file_top3": file_ranking,
+            "academic_top3": academic_file_ranking,
         },
         "by_user": {str(uid): data for uid, data in user_media_stats.items()},
     }

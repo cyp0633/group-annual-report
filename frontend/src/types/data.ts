@@ -214,6 +214,7 @@ export interface MediaStats {
     image_top3: Array<[number, number]>;
     share_top3: Array<[number, number]>;
     file_top3: Array<[number, number]>;
+    academic_top3: Array<[number, number]>;
   };
   by_user: Record<string, UserMediaData>;
 }
@@ -239,6 +240,7 @@ export interface UserMediaData {
     total_size: number;
     types: string[];
     filenames: string[];
+    academic_count?: number;
   };
   awards: string[];
 }

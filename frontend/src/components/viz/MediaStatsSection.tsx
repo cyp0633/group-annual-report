@@ -229,13 +229,13 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
         )}
 
         {/* 学术高人 */}
-        {rankings.file_top3.length > 0 && (
+        {rankings.academic_top3.length > 0 && (
           <div className="bg-linear-to-br from-emerald-900/30 to-teal-900/30 backdrop-blur-md border border-emerald-500/30 rounded-xl p-6">
             <h3 className="text-lg font-bold mb-4 text-emerald-400 flex items-center gap-2">
               📚 学术高人 TOP 3
             </h3>
             <div className="space-y-3">
-              {rankings.file_top3.map(([userId, count], index) => {
+              {rankings.academic_top3.map(([userId, count], index) => {
                 const user = users[String(userId)];
                 const nickname = user?.nickname || String(userId);
                 return (
@@ -249,7 +249,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-white font-medium truncate">{nickname}</div>
-                      <div className="text-xs text-gray-400">{count} 个文件</div>
+                      <div className="text-xs text-gray-400">{count} 份资料</div>
                     </div>
                   </Link>
                 );

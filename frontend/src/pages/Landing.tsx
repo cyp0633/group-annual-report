@@ -232,7 +232,7 @@ const Landing: React.FC = () => {
 
     const fmtMonth = (month: string) => {
       const m = month.match(/^(\d{4})-(\d{2})$/);
-      return m ? `${m[1]}年${Number(m[2])}月` : month;
+      return m ? `${Number(m[2])}月` : month;
     };
 
     const sorted = [...monthSeries].sort((a, b) => b.month.localeCompare(a.month));
@@ -438,11 +438,9 @@ const Landing: React.FC = () => {
                   transition={{ delay: 1.1 + idx * 0.05 }}
                   className="bg-linear-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform"
                 >
-                  <div className="text-[10px] font-mono text-emerald-200/70 mb-2 uppercase tracking-wider">
-                    {item.monthLabel}
-                  </div>
                   <div className="text-4xl mb-3">🗣️</div>
-                  <div className="text-lg font-bold text-emerald-300 mb-2">屁话王</div>
+                  <div className="text-2xl font-bold text-emerald-300 mb-2">{item.monthLabel}</div>
+                  <div className="text-sm text-emerald-200/70 mb-2">屁话王</div>
                   <div className="text-2xl font-black text-white mb-1">{item.nickname}</div>
                   <div className="text-sm text-gray-400">
                     {pihuawangMetric === 'messages'

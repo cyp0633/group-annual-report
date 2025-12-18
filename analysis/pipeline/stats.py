@@ -1218,6 +1218,48 @@ def compute_user_activity_metric(
     return result
 
 
+def compute_user_checkin_streak_days(
+    enriched_messages: List[Dict[str, Any]],
+) -> Dict[int, int]:
+    """
+    Compute each user's longest consecutive-day activity streak.
+
+    "Active" means the user has >= 1 message on that calendar day.
+    """
+    user_days = defaultdict(set)  # user_id -> set(date_ordinal)
+
+    for msg in enriched_messages:
+        user_id = msg.get("sender_qq")
+        timestamp = msg.get("timestamp")
+        if not user_id or not timestamp:
+            continue
+        try:
+            ts = parse_ts(timestamp)
+        except Exception:
+            continue
+        user_days[user_id].add(ts.date().toordinal())
+
+    streaks: Dict[int, int] = {}
+    for user_id, days_set in user_days.items():
+        if not days_set:
+            streaks[user_id] = 0
+            continue
+        days = sorted(days_set)
+        best = 0
+        current = 0
+        prev = None
+        for d in days:
+            if prev is None or d == prev + 1:
+                current += 1
+            else:
+                current = 1
+            best = max(best, current)
+            prev = d
+        streaks[user_id] = best
+
+    return streaks
+
+
 def compute_media_stats(
     enriched_messages: List[Dict[str, Any]],
     user_stats: Dict[int, Dict[str, Any]],

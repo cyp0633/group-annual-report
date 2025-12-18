@@ -324,6 +324,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loadUserCheckInStreakDays = async () => {
     if (userCheckInStreakDays) return;
     try {
+      // Prefer precomputed streaks (fast, consistent with other pipeline outputs)
+      const precomputed = await fetch('/data/user_checkin_streak_days.json');
+      if (precomputed.ok) {
+        const streaks = await precomputed.json();
+        setUserCheckInStreakDays(streaks);
+        return;
+      }
+
+      // Backward-compatible fallback: compute from enriched_messages.jsonl (can be large)
       const res = await fetch('/data/enriched_messages.jsonl');
       if (!res.ok) return;
 

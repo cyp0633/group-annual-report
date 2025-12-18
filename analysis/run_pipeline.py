@@ -43,10 +43,12 @@ from analysis.pipeline.stats import (
     build_social_graph,
     compute_achievement_counts,
     compute_global_stats,
+    compute_media_stats,
     compute_social_centrality,
     compute_topic_loyalty_score,
     compute_topic_metrics_extra,
     compute_user_activity_metric,
+    compute_user_checkin_streak_days,
     compute_user_messaging_style,
     compute_user_persona,
     compute_user_stats,
@@ -70,6 +72,7 @@ REQUIRED_FILES = [
     "topic_loyalty.json",
     "achievements.json",
     "user_activity_metrics.json",
+    "user_checkin_streak_days.json",
     "media_stats.json",
     "wordcloud_monthly.json",
     "wordcloud_user_yearly.json",
@@ -200,6 +203,15 @@ def build_frontend_assets(
         user_stats,
     )
 
+    # Compute per-user check-in streaks
+    user_checkin_streak_days = compute_user_checkin_streak_days(enriched_messages)
+
+    # Compute media statistics
+    media_stats = compute_media_stats(
+        enriched_messages,
+        user_stats,
+    )
+
     print(f"[5] Writing frontend files to {out_dir} ...")
     ensure_dir(str(out_dir))
 
@@ -286,6 +298,17 @@ def build_frontend_assets(
     user_activity_metrics_str = {str(k): v for k, v in user_activity_metrics.items()}
     write_json(str(user_activity_metrics_path), user_activity_metrics_str)
     written.append(user_activity_metrics_path)
+
+    # Write per-user check-in streaks
+    user_checkin_streak_days_path = out_dir / "user_checkin_streak_days.json"
+    user_checkin_streak_days_str = {str(k): v for k, v in user_checkin_streak_days.items()}
+    write_json(str(user_checkin_streak_days_path), user_checkin_streak_days_str)
+    written.append(user_checkin_streak_days_path)
+
+    # Write media statistics
+    media_stats_path = out_dir / "media_stats.json"
+    write_json(str(media_stats_path), media_stats)
+    written.append(media_stats_path)
 
     return written
 

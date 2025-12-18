@@ -29,6 +29,7 @@ from .stats import (
     compute_topic_loyalty_score,
     compute_topic_metrics_extra,
     compute_user_activity_metric,
+    compute_user_checkin_streak_days,
     compute_user_messaging_style,
     compute_user_persona,
     compute_user_stats,
@@ -304,6 +305,9 @@ def main():
         enriched_messages,
         user_stats,
     )
+
+    # Compute per-user longest consecutive-day streaks
+    user_checkin_streak_days = compute_user_checkin_streak_days(enriched_messages)
     
     # Compute media statistics
     media_stats = compute_media_stats(
@@ -370,6 +374,10 @@ def main():
     # Write user activity metrics
     user_activity_metrics_str = {str(k): v for k, v in user_activity_metrics.items()}
     write_json(f"{args.out}/user_activity_metrics.json", user_activity_metrics_str)
+
+    # Write per-user check-in streak days
+    user_checkin_streak_days_str = {str(k): v for k, v in user_checkin_streak_days.items()}
+    write_json(f"{args.out}/user_checkin_streak_days.json", user_checkin_streak_days_str)
     
     # Write media statistics
     write_json(f"{args.out}/media_stats.json", media_stats)
@@ -391,6 +399,7 @@ def main():
     print("    - topic_loyalty.json")
     print("    - achievements.json")
     print("    - user_activity_metrics.json")
+    print("    - user_checkin_streak_days.json")
     print("    - media_stats.json")
 
 

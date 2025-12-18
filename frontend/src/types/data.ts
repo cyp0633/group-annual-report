@@ -102,6 +102,7 @@ export interface MessagingStyle {
   emoji_density: number;
   question_rate: number;
   exclamation_rate: number;
+  reply_rate: number;
   median_reply_latency_seconds: number | null;
   max_consecutive_messages: number;
   chronotype_hour: number;

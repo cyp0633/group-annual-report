@@ -101,7 +101,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     if (style.avg_message_length_words > 30) return "长篇大论者";
     if (style.max_consecutive_messages >= 5) return "连珠炮";
     if (style.median_reply_latency_seconds && style.median_reply_latency_seconds < 60) return "闪电侠";
-    if (style.question_rate > 20) return "好奇宝宝";
+    if (style.reply_rate > 20) return "互动达人";
     return "随性聊天者";
   };
 
@@ -184,7 +184,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
              <>
                <div className="grid grid-cols-2 gap-4 max-w-lg mx-auto mb-8">
                  <MetricCard icon="📏" label="平均字数" value={`${messagingStyle.avg_message_length_words.toFixed(0)} 字`} />
-                 <MetricCard icon="❓" label="提问率" value={`${messagingStyle.question_rate.toFixed(0)}%`} />
+                 <MetricCard icon="💬" label="回复/引用率" value={`${messagingStyle.reply_rate.toFixed(0)}%`} />
                  <MetricCard icon="⚡" label="回复速度" value={messagingStyle.median_reply_latency_seconds ? `${(messagingStyle.median_reply_latency_seconds / 60).toFixed(1)} 分钟` : "N/A"} />
                  <MetricCard icon="🔥" label="连发记录" value={`${messagingStyle.max_consecutive_messages} 条`} />
                </div>

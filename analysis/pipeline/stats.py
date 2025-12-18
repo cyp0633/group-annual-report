@@ -6,7 +6,7 @@ Compute statistics: topic enrichment, user stats, and social graph.
 """
 
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Tuple
 import re
 
@@ -684,11 +684,13 @@ def compute_user_messaging_style(
     - avg_message_length_words
     - emoji_count, emoji_density
     - question_rate, exclamation_rate
+    - reply_rate (reply/quote share)
     - median_reply_latency_seconds
     - max_consecutive_messages
     - chronotype_hour, chronotype_label
     """
     import statistics
+    _re_url = re.compile(r"(https?://\\S+|www\\.\\S+)", re.IGNORECASE)
     
     # Emoji regex pattern
     emoji_pattern = re.compile(
@@ -709,7 +711,40 @@ def compute_user_messaging_style(
         user_id = msg.get("sender_qq")
         if user_id:
             user_messages[user_id].append(msg)
-    
+
+    # Precompute max consecutive messages per user over the full, global timeline.
+    # NOTE: consecutive must be measured against other users' messages; computing it
+    # within per-user message lists would incorrectly yield "total messages".
+    def _safe_sort_key(m: Dict[str, Any]):
+        try:
+            ts = parse_ts(m.get("timestamp", ""))
+        except Exception:
+            ts = datetime.min
+        try:
+            seq = int(m.get("seq") or 0)
+        except Exception:
+            seq = 0
+        return (ts, seq)
+
+    global_sorted = sorted(
+        (m for m in enriched_messages if m.get("sender_qq")),
+        key=_safe_sort_key,
+    )
+    max_consecutive_by_user: Dict[int, int] = defaultdict(int)
+    prev_sender: int | None = None
+    current_consecutive = 0
+    for msg in global_sorted:
+        sender = msg.get("sender_qq")
+        if not sender:
+            continue
+        if sender == prev_sender:
+            current_consecutive += 1
+        else:
+            prev_sender = sender
+            current_consecutive = 1
+        if current_consecutive > max_consecutive_by_user[sender]:
+            max_consecutive_by_user[sender] = current_consecutive
+
     # Build seq -> message lookup for reply latency
     seq_to_msg: Dict[int, Dict] = {}
     for msg in enriched_messages:
@@ -737,11 +772,27 @@ def compute_user_messaging_style(
             emoji_count += len(emoji_pattern.findall(content))
         emoji_density = emoji_count / len(sorted_msgs) if sorted_msgs else 0
         
-        # Question and exclamation rate
-        question_count = sum(1 for msg in sorted_msgs if "?" in msg.get("content", ""))
-        exclamation_count = sum(1 for msg in sorted_msgs if "!" in msg.get("content", ""))
+        # Question and exclamation rate (punctuation-based; best-effort).
+        # Strip URLs to avoid counting "?" and "!" from shared links.
+        def _clean_for_punct(text: str) -> str:
+            return _re_url.sub("", text or "")
+
+        question_count = sum(
+            1
+            for msg in sorted_msgs
+            if ("?" in (t := _clean_for_punct(msg.get("content", ""))) or "？" in t)
+        )
+        exclamation_count = sum(
+            1
+            for msg in sorted_msgs
+            if ("!" in (t := _clean_for_punct(msg.get("content", ""))) or "！" in t)
+        )
         question_rate = (question_count / len(sorted_msgs) * 100) if sorted_msgs else 0
         exclamation_rate = (exclamation_count / len(sorted_msgs) * 100) if sorted_msgs else 0
+
+        # Reply/quote rate: a more reliable "interaction" proxy than punctuation.
+        reply_count = sum(1 for msg in sorted_msgs if msg.get("reply_seq") or msg.get("quote_seq"))
+        reply_rate = (reply_count / len(sorted_msgs) * 100) if sorted_msgs else 0
         
         # Reply latency (time from being replied/quoted to replying back)
         latencies = []
@@ -760,17 +811,8 @@ def compute_user_messaging_style(
                     pass
         median_latency = statistics.median(latencies) if latencies else None
         
-        # Max consecutive messages
-        max_consecutive = 1
-        current_consecutive = 1
-        for i in range(1, len(sorted_msgs)):
-            prev_sender = sorted_msgs[i - 1].get("sender_qq")
-            curr_sender = sorted_msgs[i].get("sender_qq")
-            if prev_sender == curr_sender == user_id:
-                current_consecutive += 1
-                max_consecutive = max(max_consecutive, current_consecutive)
-            else:
-                current_consecutive = 1
+        # Max consecutive messages (global timeline)
+        max_consecutive = max_consecutive_by_user.get(user_id, 1) or 1
         
         # Chronotype (from active_hours)
         persona = user_persona.get(user_id, {})
@@ -799,6 +841,7 @@ def compute_user_messaging_style(
             "emoji_density": round(emoji_density, 2),
             "question_rate": round(question_rate, 1),
             "exclamation_rate": round(exclamation_rate, 1),
+            "reply_rate": round(reply_rate, 1),
             "median_reply_latency_seconds": round(median_latency, 1) if median_latency else None,
             "max_consecutive_messages": max_consecutive,
             "chronotype_hour": round(chronotype_hour, 1),
@@ -1364,4 +1407,3 @@ def compute_media_stats(
         },
         "by_user": {str(uid): data for uid, data in user_media_stats.items()},
     }
-

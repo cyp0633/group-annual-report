@@ -261,8 +261,9 @@ python -m analysis.pipeline.build_frontend_data \
 - `avg_message_length_words`: 平均消息字数
 - `emoji_count`: 表情符号总数
 - `emoji_density`: 表情密度（表情数/消息数）
-- `question_rate`: 提问比例（%）
+- `question_rate`: 提问比例（%）（基于 `?`/`？`，会忽略链接里的 `?`）
 - `exclamation_rate`: 感叹比例（%）
+- `reply_rate`: 回复/引用比例（%）（`reply_seq`/`quote_seq` 占比）
 - `median_reply_latency_seconds`: 中位回复延迟（秒）
 - `max_consecutive_messages`: 最大连续消息数
 - `chronotype_hour`: 最活跃小时（浮点数）

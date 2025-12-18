@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useMemo } from 'react';
+import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { useData } from '../contexts/DataContext';
 import { Link } from 'react-router-dom';
 import TopicGalaxy from '../components/TopicGalaxy';
@@ -47,6 +47,8 @@ const Landing: React.FC = () => {
     loadAchievements,
     loadMediaStats,
   } = useData();
+
+  const [pihuawangMetric, setPihuawangMetric] = useState<'length' | 'messages'>('length');
 
   // Load additional stats on mount
   useEffect(() => {
@@ -123,6 +125,34 @@ const Landing: React.FC = () => {
       nightOwls: achievements.night_owls_count,
     };
   }, [globalStats, userMessagingStyle, achievements]);
+
+  const monthlyPihuawang = useMemo(() => {
+    const monthSeries = globalStats?.month_series;
+    if (!monthSeries || !users) return null;
+
+    const fmtMonth = (month: string) => {
+      const m = month.match(/^(\d{4})-(\d{2})$/);
+      return m ? `${m[1]}年${Number(m[2])}月` : month;
+    };
+
+    const sorted = [...monthSeries].sort((a, b) => b.month.localeCompare(a.month));
+    const items = sorted
+      .map((m) => {
+        const metric = pihuawangMetric === 'messages' ? m.top_speaker?.by_messages : m.top_speaker?.by_length;
+        if (!metric) return null;
+        const nickname = users[String(metric.user_id)]?.nickname || String(metric.user_id);
+        return {
+          month: m.month,
+          monthLabel: fmtMonth(m.month),
+          userId: metric.user_id,
+          nickname,
+          value: metric.value,
+        };
+      })
+      .filter(Boolean) as Array<{ month: string; monthLabel: string; userId: number; nickname: string; value: number }>;
+
+    return items.slice(0, 6);
+  }, [globalStats, users, pihuawangMetric]);
 
   if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center animate-pulse">Loading Universe...</div>;
 
@@ -313,6 +343,69 @@ const Landing: React.FC = () => {
                   <div className="text-sm text-gray-400">发起 {hallOfFame.conversationArchitect.value}</div>
                 </motion.div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Monthly "屁话王" */}
+        {monthlyPihuawang && monthlyPihuawang.length > 0 && (
+          <div className="mt-16 pointer-events-auto">
+            <motion.h2
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 1.05 }}
+              className="text-3xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-cyan-400"
+            >
+              🗓️ 每月「屁话王」
+            </motion.h2>
+
+            <div className="flex items-center justify-center gap-2 mb-8">
+              <button
+                onClick={() => setPihuawangMetric('length')}
+                className={[
+                  "px-4 py-2 rounded-full text-sm border backdrop-blur-sm transition-colors",
+                  pihuawangMetric === 'length'
+                    ? "bg-emerald-400/20 border-emerald-400/40 text-emerald-200"
+                    : "bg-white/5 border-white/10 text-gray-400 hover:text-white hover:bg-white/10",
+                ].join(' ')}
+              >
+                按字数/词数
+              </button>
+              <button
+                onClick={() => setPihuawangMetric('messages')}
+                className={[
+                  "px-4 py-2 rounded-full text-sm border backdrop-blur-sm transition-colors",
+                  pihuawangMetric === 'messages'
+                    ? "bg-emerald-400/20 border-emerald-400/40 text-emerald-200"
+                    : "bg-white/5 border-white/10 text-gray-400 hover:text-white hover:bg-white/10",
+                ].join(' ')}
+              >
+                按消息数
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-w-5xl mx-auto">
+              {monthlyPihuawang.map((item, idx) => (
+                <motion.div
+                  key={item.month}
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 1.1 + idx * 0.05 }}
+                  className="bg-gradient-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform"
+                >
+                  <div className="text-[10px] font-mono text-emerald-200/70 mb-2 uppercase tracking-wider">
+                    {item.monthLabel}
+                  </div>
+                  <div className="text-4xl mb-3">🗣️</div>
+                  <div className="text-lg font-bold text-emerald-300 mb-2">屁话王</div>
+                  <div className="text-2xl font-black text-white mb-1">{item.nickname}</div>
+                  <div className="text-sm text-gray-400">
+                    {pihuawangMetric === 'messages'
+                      ? `${item.value.toLocaleString()} 条消息`
+                      : `${item.value.toLocaleString()} 字/词`}
+                  </div>
+                </motion.div>
+              ))}
             </div>
           </div>
         )}

@@ -322,6 +322,33 @@ def compute_global_stats(
         }
     )
 
+    # Monthly per-user aggregates (for awards / rankings)
+    month_user_message_counts: Dict[str, Counter[int]] = defaultdict(Counter)
+    month_user_length_counts: Dict[str, Counter[int]] = defaultdict(Counter)
+
+    def _top(counter: Counter[int]) -> Dict[str, int] | None:
+        if not counter:
+            return None
+        user_id, value = counter.most_common(1)[0]
+        return {"user_id": int(user_id), "value": int(value)}
+
+    for msg in enriched_messages:
+        timestamp = msg.get("timestamp")
+        user_id = msg.get("sender_qq")
+        if not timestamp or not user_id:
+            continue
+
+        try:
+            ts = parse_ts(timestamp)
+        except Exception:
+            continue
+
+        month_key = f"{ts.year}-{ts.month:02d}"
+        month_user_message_counts[month_key][int(user_id)] += 1
+        month_user_length_counts[month_key][int(user_id)] += count_mixed_length(
+            msg.get("content", "") or ""
+        )
+
     # Hour heatmap: weekday (0=Monday) x hour (0-23)
     hour_heatmap: List[List[int]] = [[0] * 24 for _ in range(7)]
     total_by_hour: List[int] = [0] * 24
@@ -380,6 +407,10 @@ def compute_global_stats(
             "message_count": stats["message_count"],
             "active_users": len(stats["active_users"]),
             "active_topics": len(stats["active_topics"]),
+            "top_speaker": {
+                "by_messages": _top(month_user_message_counts.get(month, Counter())),
+                "by_length": _top(month_user_length_counts.get(month, Counter())),
+            },
         }
         for month, stats in sorted(month_stats.items())
     ]

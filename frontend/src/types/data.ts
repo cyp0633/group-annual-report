@@ -75,6 +75,10 @@ export interface GlobalStats {
     message_count: number;
     active_users: number;
     active_topics: number;
+    top_speaker?: {
+      by_messages: { user_id: number; value: number } | null;
+      by_length: { user_id: number; value: number } | null;
+    };
   }>;
   hour_heatmap: number[][]; // 7x24 matrix (weekday x hour)
   total_by_hour: number[]; // 24 elements

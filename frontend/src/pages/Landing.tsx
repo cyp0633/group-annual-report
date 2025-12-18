@@ -39,12 +39,16 @@ const Landing: React.FC = () => {
     userMessagingStyle,
     socialCentrality,
     userPersona,
+    userActivityMetrics,
+    userCheckInStreakDays,
     achievements,
     mediaStats,
     loadGlobalStats,
     loadUserMessagingStyle,
     loadSocialCentrality,
     loadUserPersona,
+    loadUserActivityMetrics,
+    loadUserCheckInStreakDays,
     loadAchievements,
     loadMediaStats,
   } = useData();
@@ -57,6 +61,8 @@ const Landing: React.FC = () => {
     loadUserMessagingStyle();
     loadSocialCentrality();
     loadUserPersona();
+    loadUserActivityMetrics();
+    loadUserCheckInStreakDays();
     loadAchievements();
     loadMediaStats();
   }, []);
@@ -101,6 +107,23 @@ const Landing: React.FC = () => {
     const novelist = Object.values(userMessagingStyle)
       .sort((a, b) => b.avg_message_length_words - a.avg_message_length_words)[0];
 
+    // Attendance King - Max active days
+    const attendanceKing = userActivityMetrics
+      ? Object.values(userActivityMetrics).sort((a, b) => (b.active_days - a.active_days) || (b.message_count - a.message_count))[0]
+      : null;
+
+    // Check-In King - Longest consecutive active streak (from enriched_messages.jsonl)
+    const checkInWinner = userCheckInStreakDays
+      ? Object.entries(userCheckInStreakDays)
+          .map(([uid, streakDays]) => ({ uid, streakDays }))
+          .sort((a, b) => {
+            if (b.streakDays !== a.streakDays) return b.streakDays - a.streakDays;
+            const bMsg = users[b.uid]?.message_count ?? 0;
+            const aMsg = users[a.uid]?.message_count ?? 0;
+            return bMsg - aMsg;
+          })[0]
+      : null;
+
     return {
       fastestResponder: fastestResponder ? {
         userId: fastestResponder.user_id,
@@ -142,8 +165,18 @@ const Landing: React.FC = () => {
         nickname: users[novelist.user_id]?.nickname || String(novelist.user_id),
         value: `平均 ${novelist.avg_message_length_words.toFixed(1)} 字`,
       } : null,
+      attendanceKing: attendanceKing ? {
+        userId: attendanceKing.user_id,
+        nickname: users[attendanceKing.user_id]?.nickname || String(attendanceKing.user_id),
+        value: `${attendanceKing.active_days}天`,
+      } : null,
+      checkInKing: checkInWinner ? {
+        userId: Number(checkInWinner.uid),
+        nickname: users[checkInWinner.uid]?.nickname || String(checkInWinner.uid),
+        value: `${checkInWinner.streakDays}天`,
+      } : null,
     };
-  }, [userMessagingStyle, socialCentrality, userPersona, users]);
+  }, [userMessagingStyle, socialCentrality, userPersona, users, userActivityMetrics, userCheckInStreakDays]);
 
   // Compute Year in Numbers stats
   const yearStats = useMemo(() => {

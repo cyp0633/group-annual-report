@@ -44,11 +44,15 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     socialCentrality,
     topicLoyalty,
     userWordcloudYearly,
+    userActivityMetrics,
+    userCheckInStreakDays,
     loadUserPersona,
     loadUserMessagingStyle,
     loadSocialCentrality,
     loadTopicLoyalty,
     loadUserWordcloudYearly,
+    loadUserActivityMetrics,
+    loadUserCheckInStreakDays,
   } = useData();
 
   useEffect(() => {
@@ -57,6 +61,8 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     loadSocialCentrality();
     loadTopicLoyalty();
     loadUserWordcloudYearly();
+    loadUserActivityMetrics();
+    loadUserCheckInStreakDays();
   }, []);
 
   const persona = userPersona?.[user.user_id];
@@ -64,6 +70,8 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
   const centrality = socialCentrality?.[user.user_id];
   const loyalty = topicLoyalty?.[user.user_id];
   const wordcloud = userWordcloudYearly?.[String(user.user_id)] || null;
+  const activityMetric = userActivityMetrics?.[String(user.user_id)] || null;
+  const longestStreakDays = userCheckInStreakDays?.[String(user.user_id)] ?? null;
 
   // --- Derived Stats ---
   const stats = useMemo(() => {
@@ -181,6 +189,27 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
              <div className="text-7xl font-black text-cyan-400 mb-2">{user.message_count.toLocaleString()}</div>
              <div className="text-xl">条消息</div>
            </motion.div>
+
+           {(activityMetric || longestStreakDays !== null) && (
+             <motion.div
+               initial={{ y: 30, opacity: 0 }}
+               animate={{ y: 0, opacity: 1 }}
+               transition={{ delay: 0.25 }}
+               className="grid grid-cols-2 gap-4 w-full max-w-lg mx-auto mb-6"
+             >
+               <MetricCard
+                 icon="🏅"
+                 label="活跃天数"
+                 value={activityMetric ? `${activityMetric.active_days} 天` : '--'}
+               />
+               <MetricCard
+                 icon="📅"
+                 label="最长连击"
+                 value={longestStreakDays !== null ? `${longestStreakDays} 天` : '--'}
+               />
+             </motion.div>
+           )}
+
            <motion.div initial={{ y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.3 }} className="bg-white/10 p-6 rounded-2xl backdrop-blur-sm border border-white/10 mb-6">
               <p className="text-2xl leading-relaxed">
                 你击败了全群 <span className="text-yellow-400 font-bold text-3xl">{stats.percentile}%</span> 的用户

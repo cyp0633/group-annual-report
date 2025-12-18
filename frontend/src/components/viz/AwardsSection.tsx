@@ -16,6 +16,8 @@ export interface HallOfFame {
   emojiArtist: HallOfFameEntry | null;
   inquisitor: HallOfFameEntry | null;
   novelist: HallOfFameEntry | null;
+  attendanceKing: HallOfFameEntry | null;
+  checkInKing: HallOfFameEntry | null;
 }
 
 interface AwardsSectionProps {
@@ -100,6 +102,24 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
       containerClass: 'bg-gradient-to-br from-green-900/30 to-emerald-900/30 backdrop-blur-md border border-green-500/30',
       titleClass: 'text-green-400',
       delay: 1.9,
+    },
+    {
+      key: 'attendanceKing',
+      icon: '🏅',
+      title: '全勤奖',
+      containerClass: 'bg-gradient-to-br from-teal-900/30 to-emerald-900/30 backdrop-blur-md border border-teal-500/30',
+      titleClass: 'text-teal-300',
+      valuePrefix: '活跃 ',
+      delay: 2.0,
+    },
+    {
+      key: 'checkInKing',
+      icon: '📅',
+      title: '打卡王',
+      containerClass: 'bg-gradient-to-br from-slate-900/30 to-cyan-900/30 backdrop-blur-md border border-cyan-500/30',
+      titleClass: 'text-cyan-300',
+      valuePrefix: '最长连击 ',
+      delay: 2.1,
     },
   ];
 

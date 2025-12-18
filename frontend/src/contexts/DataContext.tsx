@@ -12,6 +12,7 @@ import type {
   TopicLoyalty,
   AchievementStats,
   MediaStats,
+  UserActivityMetricsMap,
   MonthlyWordCloudMap,
   YearlyUserWordCloudMap
 } from '../types/data';
@@ -32,6 +33,8 @@ interface DataContextType {
   mediaStats: MediaStats | null;
   monthlyWordcloud: MonthlyWordCloudMap | null;
   userWordcloudYearly: YearlyUserWordCloudMap | null;
+  userActivityMetrics: UserActivityMetricsMap | null;
+  userCheckInStreakDays: Record<string, number> | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
@@ -46,6 +49,8 @@ interface DataContextType {
   loadMediaStats: () => Promise<void>;
   loadMonthlyWordcloud: () => Promise<void>;
   loadUserWordcloudYearly: () => Promise<void>;
+  loadUserActivityMetrics: () => Promise<void>;
+  loadUserCheckInStreakDays: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -66,8 +71,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [mediaStats, setMediaStats] = useState<MediaStats | null>(null);
   const [monthlyWordcloud, setMonthlyWordcloud] = useState<MonthlyWordCloudMap | null>(null);
   const [userWordcloudYearly, setUserWordcloudYearly] = useState<YearlyUserWordCloudMap | null>(null);
+  const [userActivityMetrics, setUserActivityMetrics] = useState<UserActivityMetricsMap | null>(null);
+  const [userCheckInStreakDays, setUserCheckInStreakDays] = useState<Record<string, number> | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const ymdToDayNumber = (ymd: string): number | null => {
+    // ymd is expected: YYYY-MM-DD
+    const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+    return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+  };
 
   useEffect(() => {
     const loadCoreData = async () => {
@@ -267,6 +285,69 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loadUserActivityMetrics = async () => {
+    if (userActivityMetrics) return;
+    try {
+      const res = await fetch('/data/user_activity_metrics.json');
+      if (res.ok) {
+        const data = await res.json();
+        setUserActivityMetrics(data);
+      }
+    } catch (err) {
+      console.error('Failed to load user activity metrics', err);
+    }
+  };
+
+  const loadUserCheckInStreakDays = async () => {
+    if (userCheckInStreakDays) return;
+    try {
+      const res = await fetch('/data/enriched_messages.jsonl');
+      if (!res.ok) return;
+
+      const text = await res.text();
+      const lines = text.split(/\r?\n/).filter(Boolean);
+
+      const daySets: Record<string, Set<number>> = {};
+
+      for (const line of lines) {
+        try {
+          const msg = JSON.parse(line);
+          const uid = String(msg.sender_qq);
+          const ts: string | undefined = msg.timestamp;
+          if (!uid || !ts || typeof ts !== 'string' || ts.length < 10) continue;
+          const dayNum = ymdToDayNumber(ts.slice(0, 10));
+          if (dayNum === null) continue;
+          if (!daySets[uid]) daySets[uid] = new Set<number>();
+          daySets[uid].add(dayNum);
+        } catch {
+          // ignore malformed lines
+        }
+      }
+
+      const streaks: Record<string, number> = {};
+      for (const [uid, set] of Object.entries(daySets)) {
+        const days = Array.from(set).sort((a, b) => a - b);
+        let best = 0;
+        let current = 0;
+        let prev: number | null = null;
+        for (const d of days) {
+          if (prev === null || d === prev + 1) {
+            current += 1;
+          } else {
+            current = 1;
+          }
+          best = Math.max(best, current);
+          prev = d;
+        }
+        streaks[uid] = best;
+      }
+
+      setUserCheckInStreakDays(streaks);
+    } catch (err) {
+      console.error('Failed to compute user check-in streaks', err);
+    }
+  };
+
   return (
     <DataContext.Provider value={{
       meta,
@@ -284,6 +365,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       mediaStats,
       monthlyWordcloud,
       userWordcloudYearly,
+      userActivityMetrics,
+      userCheckInStreakDays,
       isLoading,
       error,
       loadGraphData,
@@ -298,6 +381,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadMediaStats,
       loadMonthlyWordcloud,
       loadUserWordcloudYearly,
+      loadUserActivityMetrics,
+      loadUserCheckInStreakDays,
     }}>
       {children}
     </DataContext.Provider>

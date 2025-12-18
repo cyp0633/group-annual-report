@@ -113,6 +113,7 @@ export interface MessagingStyle {
   max_consecutive_messages: number;
   chronotype_hour: number;
   chronotype_label: string;
+  night_owl_ratio?: number;
 }
 
 export interface Centrality {

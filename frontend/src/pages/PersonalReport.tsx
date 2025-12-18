@@ -61,7 +61,7 @@ const PersonalReport: React.FC = () => {
                 onChange={e => setQq(e.target.value)}
                 className="w-full bg-black/50 border border-white/20 rounded-xl px-4 py-3 text-center text-xl focus:outline-none focus:border-cyan-500 transition-colors"
               />
-              <button type="submit" className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold py-3 rounded-xl hover:scale-[1.02] transition-transform">
+              <button type="submit" className="w-full bg-linear-to-r from-cyan-500 to-blue-600 text-white font-bold py-3 rounded-xl hover:scale-[1.02] transition-transform">
                 生成报告
               </button>
             </form>

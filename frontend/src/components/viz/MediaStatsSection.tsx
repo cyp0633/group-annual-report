@@ -48,7 +48,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ delay: 1.6 }}
-        className="text-3xl font-bold mb-8 text-center text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500"
+        className="text-3xl font-bold mb-8 text-center text-transparent bg-clip-text bg-linear-to-r from-cyan-400 to-blue-500"
       >
         📱 多媒体画像
       </motion.h2>
@@ -119,7 +119,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                         initial={{ width: 0 }}
                         animate={{ width: `${percentage}%` }}
                         transition={{ delay: 1.9, duration: 0.5 }}
-                        className="h-full bg-gradient-to-r from-cyan-500 to-blue-600"
+                        className="h-full bg-linear-to-r from-cyan-500 to-blue-600"
                       />
                     </div>
                     <div className="w-16 text-right text-sm font-mono text-white">{percentage.toFixed(0)}%</div>
@@ -140,7 +140,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
       >
         {/* 语音王 */}
         {rankings.voice_top3.length > 0 && (
-          <div className="bg-gradient-to-br from-purple-900/30 to-indigo-900/30 backdrop-blur-md border border-purple-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-purple-900/30 to-indigo-900/30 backdrop-blur-md border border-purple-500/30 rounded-xl p-6">
             <h3 className="text-lg font-bold mb-4 text-purple-400 flex items-center gap-2">
               🎙️ 语音王 TOP 3
             </h3>
@@ -170,7 +170,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
         {/* 发图达人 */}
         {rankings.image_top3.length > 0 && (
-          <div className="bg-gradient-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30 rounded-xl p-6">
             <h3 className="text-lg font-bold mb-4 text-pink-300 flex items-center gap-2">
               🖼️ 发图达人 TOP 3
             </h3>
@@ -200,7 +200,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
         {/* 分享达人 */}
         {rankings.share_top3.length > 0 && (
-          <div className="bg-gradient-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30 rounded-xl p-6">
             <h3 className="text-lg font-bold mb-4 text-cyan-400 flex items-center gap-2">
               🔗 分享达人 TOP 3
             </h3>
@@ -230,7 +230,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
         {/* 学术高人 */}
         {rankings.file_top3.length > 0 && (
-          <div className="bg-gradient-to-br from-emerald-900/30 to-teal-900/30 backdrop-blur-md border border-emerald-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-emerald-900/30 to-teal-900/30 backdrop-blur-md border border-emerald-500/30 rounded-xl p-6">
             <h3 className="text-lg font-bold mb-4 text-emerald-400 flex items-center gap-2">
               📚 学术高人 TOP 3
             </h3>

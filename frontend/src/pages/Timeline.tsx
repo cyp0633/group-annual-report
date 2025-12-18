@@ -155,7 +155,7 @@ const Timeline: React.FC = () => {
         
         {/* Navigator Chart */}
         <div className="mb-12">
-            <h2 className="text-2xl font-bold mb-6 text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">
+            <h2 className="text-2xl font-bold mb-6 text-transparent bg-clip-text bg-linear-to-r from-cyan-400 to-blue-500">
               2025 年度时间流
             </h2>
             <StreamgraphNavigator topics={timeline} onMonthClick={scrollToMonth} />
@@ -167,7 +167,7 @@ const Timeline: React.FC = () => {
         {/* Activity Calendar Heatmap */}
         {globalStats && globalStats.date_series && (
           <div className="mb-12">
-            <h2 className="text-xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-500">
+            <h2 className="text-xl font-bold mb-4 text-transparent bg-clip-text bg-linear-to-r from-purple-400 to-pink-500">
               活跃日历
             </h2>
             <YearCalendarHeatmap 
@@ -217,13 +217,13 @@ const Timeline: React.FC = () => {
                 </div>
 
                 {/* Timeline Line */}
-                <div className="absolute left-[23px] top-10 bottom-0 w-0.5 bg-gradient-to-b from-cyan-500/50 via-slate-800 to-transparent"></div>
+                <div className="absolute left-5.75 top-10 bottom-0 w-0.5 bg-linear-to-b from-cyan-500/50 via-slate-800 to-transparent"></div>
 
                 {/* Items */}
                 <div className="space-y-8 pl-16">
                   {cloudItems && cloudItems.length > 0 && (
                     <div className="relative">
-                      <div className="absolute left-[-41px] top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.5)] z-10" />
+                      <div className="absolute -left-10.25 top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.5)] z-10" />
                       <div className="border rounded-2xl bg-white/5 border-white/10 p-6 backdrop-blur-sm">
                         <div className="flex items-center justify-between gap-4 mb-4">
                           <div className="text-sm font-mono text-purple-300 bg-purple-950/30 px-2 py-1 rounded">

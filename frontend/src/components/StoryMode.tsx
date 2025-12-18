@@ -158,7 +158,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         <div className="flex flex-col items-center justify-center h-full text-center p-8">
            <motion.div 
              initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.2 }}
-             className="w-32 h-32 rounded-full bg-gradient-to-tr from-cyan-400 to-purple-500 p-1 mb-8 shadow-[0_0_50px_rgba(168,85,247,0.4)]"
+             className="w-32 h-32 rounded-full bg-linear-to-tr from-cyan-400 to-purple-500 p-1 mb-8 shadow-[0_0_50px_rgba(168,85,247,0.4)]"
            >
              <div className="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-4xl font-bold">
                {user.nickname ? user.nickname[0] : '?'}
@@ -612,7 +612,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                             <div className="w-20 text-xs text-gray-400">{platformNames[platform] || platform}</div>
                             <div className="flex-1 h-4 bg-white/10 rounded-full overflow-hidden">
                               <div 
-                                className="h-full bg-gradient-to-r from-cyan-500 to-blue-600" 
+                                className="h-full bg-linear-to-r from-cyan-500 to-blue-600" 
                                 style={{ width: `${(count / share.count) * 100}%` }}
                               />
                             </div>
@@ -683,7 +683,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                     {awards.map(award => (
                       <div
                         key={award}
-                        className="px-4 py-2 bg-gradient-to-r from-yellow-500/20 to-orange-500/20 border border-yellow-500/30 rounded-full text-sm"
+                        className="px-4 py-2 bg-linear-to-r from-yellow-500/20 to-orange-500/20 border border-yellow-500/30 rounded-full text-sm"
                       >
                         {awardLabels[award] || award}
                       </div>
@@ -702,14 +702,14 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
       content: (
         <div className="flex flex-col items-center justify-center h-full text-center p-8 relative">
            {/* Background noise/grain could go here */}
-           <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-slate-800 via-black to-black -z-10"></div>
+           <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,var(--tw-gradient-stops))] from-slate-800 via-black to-black -z-10"></div>
            
            <h3 className="text-yellow-500 text-lg mb-8 uppercase tracking-widest font-bold">2025 年度总结</h3>
            
            <motion.div 
              initial={{ scale: 0.9, opacity: 0 }} 
              animate={{ scale: 1, opacity: 1 }} 
-             className="w-full max-w-sm bg-gradient-to-b from-slate-800 to-slate-900 p-8 rounded-3xl border border-white/10 shadow-2xl relative overflow-hidden"
+             className="w-full max-w-sm bg-linear-to-b from-slate-800 to-slate-900 p-8 rounded-3xl border border-white/10 shadow-2xl relative overflow-hidden"
              id="summary-card"
            >
               {/* Card Decor */}
@@ -772,7 +772,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black text-white flex flex-col">
+    <div className="fixed inset-0 z-100 bg-black text-white flex flex-col">
       {/* Progress Bar */}
       <div className="absolute top-0 left-0 w-full flex gap-1 p-2 z-20">
         {slides.map((_, idx) => (

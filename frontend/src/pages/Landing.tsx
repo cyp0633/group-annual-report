@@ -242,7 +242,7 @@ const Landing: React.FC = () => {
   return (
     <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center relative overflow-hidden py-24 md:py-32">
       {/* Background decoration */}
-      <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-slate-900 via-black to-black -z-10"></div>
+      <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_center,var(--tw-gradient-stops))] from-slate-900 via-black to-black -z-10"></div>
       
       {/* Galaxy Viz Background */}
       <div className="absolute inset-0 opacity-60">
@@ -251,7 +251,7 @@ const Landing: React.FC = () => {
       
       <div className="z-10 text-center max-w-4xl px-4 pointer-events-none"> {/* Disable pointer events to let clicks pass to chart */}
         <h1 className="text-6xl md:text-8xl font-black mb-6 tracking-tighter drop-shadow-2xl">
-          <span className="bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-600 bg-clip-text text-transparent">
+          <span className="bg-linear-to-r from-cyan-400 via-blue-500 to-purple-600 bg-clip-text text-transparent">
             2025
           </span>
           <br />
@@ -382,7 +382,7 @@ const Landing: React.FC = () => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 1.05 }}
-              className="text-3xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 to-cyan-400"
+              className="text-3xl font-bold mb-4 text-transparent bg-clip-text bg-linear-to-r from-emerald-300 to-cyan-400"
             >
               🗓️ 每月「屁话王」
             </motion.h2>
@@ -419,7 +419,7 @@ const Landing: React.FC = () => {
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ delay: 1.1 + idx * 0.05 }}
-                  className="bg-gradient-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform"
+                  className="bg-linear-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform"
                 >
                   <div className="text-[10px] font-mono text-emerald-200/70 mb-2 uppercase tracking-wider">
                     {item.monthLabel}

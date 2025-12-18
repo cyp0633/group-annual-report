@@ -35,6 +35,7 @@ const VARIANTS = {
 
 const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose }) => {
   const [[page, direction], setPage] = useState([0, 0]);
+  const withdrawnCount = user?.withdrawn_message_count ?? 0;
 
   // Load additional data
   const {
@@ -156,6 +157,11 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                 你击败了全群 <span className="text-yellow-400 font-bold text-3xl">{stats.percentile}%</span> 的用户
               </p>
               <p className="text-sm text-gray-400 mt-2">全群排名第 {stats.rank}</p>
+           </motion.div>
+           <motion.div initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.5 }} className="bg-white/5 p-4 rounded-xl border border-cyan-500/30 text-sm text-gray-300">
+             <div className="text-lg font-bold text-cyan-200">撤回消息</div>
+             <div className="text-3xl font-black text-white my-1">{withdrawnCount.toLocaleString()}</div>
+             <div className="text-[11px] text-gray-500">注：已撤回的消息内容不可见且未被解析</div>
            </motion.div>
            {messagingStyle && (
              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }} className="flex items-center gap-2 text-lg">

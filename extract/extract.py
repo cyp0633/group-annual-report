@@ -1,11 +1,11 @@
 import sqlite3
-import base64
 import json
 from datetime import datetime
 import argparse
 import re
 from urllib.parse import urlsplit
 from message_pb2 import Message
+from withdraw_pb2 import Message40600Envelope
 
 
 def timestamp_to_datetime(timestamp):
@@ -22,6 +22,50 @@ def decode_message(blob_content):
     except Exception as e:
         print(f"Error decoding message: {e}")
         return None
+
+
+def _decode_bytes_maybe_text(val):
+    if not isinstance(val, (bytes, bytearray)):
+        return val
+    try:
+        text = val.decode("utf-8")
+        if text.isprintable():
+            return text
+    except Exception:
+        pass
+    return val.hex()
+
+
+def decode_group_40600(blob, orig_timestamp):
+    """Decode column 40600 via generated proto; return withdrawn_after seconds if known."""
+
+    if not blob:
+        return None
+    env = Message40600Envelope()
+    try:
+        env.ParseFromString(blob)
+    except Exception:
+        return None
+    if not env.HasField("extra"):
+        return None
+
+    extra = env.extra
+    withdraw_ts = None
+    if extra.HasField("timestamp_hint"):
+        withdraw_ts = extra.timestamp_hint
+    if extra.HasField("withdraw_rich") and extra.withdraw_rich.HasField("withdraw_time"):
+        withdraw_ts = extra.withdraw_rich.withdraw_time
+
+    if withdraw_ts is None:
+        return None
+
+    try:
+        delta = int(withdraw_ts) - int(orig_timestamp)
+    except Exception:
+        return None
+    if delta < 0:
+        return None
+    return delta
 
 
 def extract_ark_content(content):
@@ -391,7 +435,7 @@ def fetch_messages(
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
 
-    query = 'SELECT "40050", "40033", "40800", "40090", "40003", "40850" FROM group_msg_table WHERE "40027" = ?'
+    query = 'SELECT "40050", "40033", "40800", "40090", "40003", "40850", "40600" FROM group_msg_table WHERE "40027" = ?'
     params = [group_id]
 
     if start_time:
@@ -416,6 +460,7 @@ def fetch_messages(
             sender_nickname,
             msg_seq,
             reply_msg_seq,
+            withdraw_blob,
         ) in results:
             if sender_nickname and sender_qq:
                 # Store mapping, keeping the most recent QQ for each nickname if duplicates exist
@@ -429,6 +474,7 @@ def fetch_messages(
             sender_nickname,
             msg_seq,
             reply_msg_seq,
+            withdraw_blob,
         ) in results:
             if content:  # 确保内容不为空
                 message = decode_message(content)
@@ -507,7 +553,7 @@ def fetch_messages(
                         elif m_type == 6:  # 表情
                             face_text = single_msg.emojiText
                             if face_text:
-                                content_segments.append(face_text)
+                                    decoded_withdraw = decode_group_40600(withdraw_blob, timestamp)
                             else:
                                 content_segments.append("<表情>")
 
@@ -656,6 +702,10 @@ def fetch_messages(
                     msg_data["msg_type"] = primary_type
                     if content_data:
                         msg_data["content_data"] = content_data
+
+                    decoded_withdraw = decode_group_40600(withdraw_blob, timestamp)
+                    if decoded_withdraw is not None:
+                        msg_data["withdrawn_after"] = decoded_withdraw
 
                     all_messages.append(msg_data)
 

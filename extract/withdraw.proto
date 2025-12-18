@@ -1,0 +1,29 @@
+syntax = "proto2";
+package qqdecrypt;
+
+// Experimental schema for column 40600 in group_msg_table.
+message WithdrawRich {
+  optional uint32 op_type        = 50350;
+  optional bytes  msg_token      = 50351;
+  optional string operator_name  = 50352;
+  optional uint32 msg_seq        = 50353;
+  optional uint32 withdraw_time  = 50354;
+  optional uint32 operator_uin   = 50355;
+  optional string accent_color   = 50356;
+}
+
+message GroupExtra40600 {
+  optional uint32 ack_flag       = 42261;
+  optional uint32 timestamp_hint = 42211;
+  optional uint32 summary_code   = 42221;
+  optional uint32 summary_reason = 42222;
+  optional uint32 summary_type   = 42223;
+  optional bytes  summary_extra  = 42224;
+  optional bytes  summary_text   = 42341;
+  optional WithdrawRich withdraw_rich = 50250;
+}
+
+// The column 40600 payload itself starts with tag 40600 that wraps GroupExtra40600.
+message Message40600Envelope {
+  optional GroupExtra40600 extra = 40600;
+}

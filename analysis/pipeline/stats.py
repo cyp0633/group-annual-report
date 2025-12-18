@@ -151,6 +151,7 @@ def compute_user_stats(
             "reply_received": 0,
             "reply_sent": 0,
             "messages": [],
+            "withdrawn": 0,
         }
     )
 
@@ -170,6 +171,9 @@ def compute_user_stats(
         stats = user_stats[user_id]
         stats["message_count"] += 1
         stats["messages"].append(msg)
+
+        if msg.get("withdrawn_after") is not None:
+            stats["withdrawn"] += 1
 
         topic_id = msg.get("topic_id")
         if topic_id is not None and topic_id != -1:
@@ -217,6 +221,7 @@ def compute_user_stats(
             "topic_participation_count": len(stats["topics"]),
             "reply_received_count": stats["reply_received"],
             "reply_sent_count": stats["reply_sent"],
+            "withdrawn_message_count": stats["withdrawn"],
             "longest_gap_break_hours": round(longest_gap.total_seconds() / 3600, 1) if longest_gap else 0,
             "longest_gap_break_start": gap_start.isoformat(sep=" ") if gap_start else None,
             "longest_gap_break_end": gap_end.isoformat(sep=" ") if gap_end else None,

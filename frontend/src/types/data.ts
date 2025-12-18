@@ -6,6 +6,7 @@ export interface MetaData {
   total_topics: number;
   total_users: number;
   has_global_stats?: boolean;
+  withdrawn_message_count?: number;
 }
 
 export interface Topic {
@@ -95,6 +96,7 @@ export interface UserMap {
     message_count: number;
     topic_participation_count: number;
     reply_received_count: number;
+    withdrawn_message_count?: number;
     longest_gap_break?: number;
   };
 }

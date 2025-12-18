@@ -66,6 +66,9 @@ def build_meta(
     # Count unique users
     users = set(m.get("sender_qq") for m in messages if m.get("sender_qq"))
 
+    # Count withdrawn messages
+    withdrawn_count = sum(1 for m in messages if m.get("withdrawn_after") is not None)
+
     return {
         "group_id": group_id,
         "total_messages": len(messages),
@@ -73,6 +76,7 @@ def build_meta(
         "end_timestamp": end_ts.isoformat(sep=" ") if end_ts else None,
         "total_topics": len(valid_topics),
         "total_users": len(users),
+        "withdrawn_message_count": withdrawn_count,
     }
 
 

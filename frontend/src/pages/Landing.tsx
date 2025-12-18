@@ -123,8 +123,9 @@ const Landing: React.FC = () => {
       peakHour: peakHour !== undefined ? `${peakHour}:00` : '--',
       avgWords,
       nightOwls: achievements.night_owls_count,
+      withdrawnMessages: meta?.withdrawn_message_count ?? 0,
     };
-  }, [globalStats, userMessagingStyle, achievements]);
+  }, [globalStats, userMessagingStyle, achievements, meta]);
 
   const monthlyPihuawang = useMemo(() => {
     const monthSeries = globalStats?.month_series;
@@ -238,6 +239,17 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white"><AnimatedNumber value={meta?.total_users || 0} /></div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">活跃成员</div>
               </motion.div>
+
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.75 }}
+                className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center"
+              >
+                <div className="text-3xl mb-2">🗑️</div>
+                <div className="text-2xl font-bold text-white"><AnimatedNumber value={yearStats.withdrawnMessages || 0} /></div>
+                <div className="text-xs text-gray-500 uppercase tracking-wider">撤回消息</div>
+              </motion.div>
               
               <motion.div 
                 initial={{ opacity: 0, y: 20 }}
@@ -271,6 +283,9 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white">{yearStats.nightOwls}</div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">夜猫子</div>
               </motion.div>
+            </div>
+            <div className="text-center text-[10px] text-gray-500 mt-4">
+              注：已撤回的消息内容不可见且未被解析
             </div>
           </div>
         )}

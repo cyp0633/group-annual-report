@@ -81,7 +81,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     // without parsing messages. Let's use Topic global importance for now or just recent ones.
     const topTopics = sortedTopics.slice(0, 3);
 
-    // 3. Best Friend (Co-occurrence)
+    // 3. Best Friend (Jaccard Similarity)
     const interactionMap: Record<string, number> = {};
     myTopics.forEach(t => {
       (t.participants || []).forEach(uid => {
@@ -90,10 +90,39 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         }
       });
     });
-    const bestFriendId = Object.entries(interactionMap).sort((a, b) => b[1] - a[1])[0]?.[0];
+
+    let bestFriendId: string | null = null;
+    let maxScore = -1;
+
+    Object.entries(interactionMap).forEach(([uid, count]) => {
+      const otherUser = usersMap[uid];
+      if (!otherUser) return;
+
+      // Jaccard Index = Intersection / Union
+      // Union = A + B - Intersection
+      const myTotal = user.topic_participation_count || myTopics.length;
+      const otherTotal = otherUser.topic_participation_count || 0;
+      const union = myTotal + otherTotal - count;
+      
+      // Avoid division by zero
+      const score = union > 0 ? count / union : 0;
+
+      if (score > maxScore) {
+        maxScore = score;
+        bestFriendId = uid;
+      }
+    });
+
     const bestFriend = bestFriendId ? usersMap[bestFriendId] : null;
 
-    return { rank, percentile, topTopics, bestFriend, bestFriendCount: bestFriendId ? interactionMap[bestFriendId] : 0 };
+    return { 
+      rank, 
+      percentile, 
+      topTopics, 
+      bestFriend, 
+      bestFriendCount: bestFriendId ? interactionMap[bestFriendId] : 0,
+      bestFriendScore: maxScore 
+    };
   }, [user, usersMap, timeline]);
 
   // Helper: Get messaging style label
@@ -365,7 +394,9 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className="text-xl text-pink-300">
                  你们共同出现在 <span className="font-bold text-white text-3xl mx-1">{stats.bestFriendCount}</span> 个话题中
                </motion.p>
-               <p className="mt-8 text-gray-500 text-sm">简直是形影不离！</p>
+               <p className="mt-8 text-gray-500 text-sm">
+                 话题重合度 {Math.round(stats.bestFriendScore * 100)}% · 简直是形影不离！
+               </p>
              </>
            ) : (
              <p className="text-xl text-gray-500">看来你更喜欢独来独往...</p>

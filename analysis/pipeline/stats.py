@@ -70,6 +70,7 @@ def enrich_topics(
         # top_speaker
         speaker_counts = Counter(msg.get("sender_qq") for msg in msgs if msg.get("sender_qq"))
         top_speaker = speaker_counts.most_common(1)[0][0] if speaker_counts else None
+        participants = list(speaker_counts.keys())
 
         # intensity
         # FIX: Calculate duration as sum of segments, not total span
@@ -124,6 +125,7 @@ def enrich_topics(
         enriched[topic_id] = {
             **stats,
             "top_speaker": top_speaker,
+            "participants": participants,
             "intensity": round(intensity, 2),
             "hot_reply": hot_reply,
             "top_segments": top_segments_data,

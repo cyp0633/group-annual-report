@@ -315,7 +315,7 @@ def build_frontend_assets(
     write_json(str(media_stats_path), media_stats)
     written.append(media_stats_path)
 
-    # Write Hall of Fame: 闪撤忍者 (fastest withdraw speed)
+    # Write Hall of Fame: 闪撤忍者 (fastest withdraw speed) + 复读狂魔
     # Compute average withdraw time per user (require at least 3 withdrawals)
     from collections import defaultdict
     withdraw_times = defaultdict(list)
@@ -343,8 +343,25 @@ def build_frontend_assets(
             value = f"{min_avg:.1f}秒"
             withdraw_winners.append({"userId": uid, "nickname": nickname, "value": value})
 
+    # Repeat award (复读狂魔): most repeat_count within 15-minute window
+    repeat_winners = []
+    if user_stats:
+        repeat_counts = {uid: stats.get("repeat_count", 0) for uid, stats in user_stats.items()}
+        if repeat_counts:
+            max_repeat = max(repeat_counts.values())
+            if max_repeat > 0:
+                for uid, count in repeat_counts.items():
+                    if count == max_repeat:
+                        nickname = user_stats.get(uid, {}).get("nickname") or str(uid)
+                        repeat_winners.append({
+                            "userId": uid,
+                            "nickname": nickname,
+                            "value": f"{int(count)}次复读",
+                        })
+
     hall_of_fame = {
-        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None))
+        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None)),
+        "repeatParrot": (repeat_winners[0] if len(repeat_winners) == 1 else (repeat_winners if repeat_winners else None)),
     }
     hof_path = out_dir / "hall_of_fame.json"
     write_json(str(hof_path), hall_of_fame)

@@ -194,12 +194,12 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
              <div className="text-xl">条消息</div>
            </motion.div>
 
-           {(activityMetric || longestStreakDays !== null || user.featured_message_count) && (
+           {(activityMetric || longestStreakDays !== null || user.featured_message_count || user.repeat_count !== undefined) && (
              <motion.div
                initial={{ y: 30, opacity: 0 }}
                animate={{ y: 0, opacity: 1 }}
                transition={{ delay: 0.25 }}
-               className="grid grid-cols-3 gap-4 w-full max-w-2xl mx-auto mb-6"
+               className="grid grid-cols-2 md:grid-cols-4 gap-4 w-full max-w-2xl mx-auto mb-6"
              >
                <MetricCard
                  icon="🏅"
@@ -215,6 +215,11 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                  icon="⭐"
                  label="精华消息"
                  value={user.featured_message_count ? `${user.featured_message_count} 条` : '0 条'}
+               />
+               <MetricCard
+                 icon="🔁"
+                 label="复读次数"
+                 value={`${user.repeat_count ?? 0} 次`}
                />
              </motion.div>
            )}

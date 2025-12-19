@@ -164,6 +164,21 @@ const Landing: React.FC = () => {
       );
     })();
 
+    const repeatParrot = (() => {
+      const entries = Object.entries(users)
+        .map(([uid, user]) => ({
+          user_id: Number(uid),
+          repeat_count: user.repeat_count ?? 0,
+        }))
+        .filter((u) => u.repeat_count > 0);
+      if (entries.length === 0) return null;
+      const maxRepeat = Math.max(...entries.map((e) => e.repeat_count));
+      return entries
+        .filter((e) => e.repeat_count === maxRepeat)
+        .sort((a, b) => (users[b.user_id]?.message_count ?? 0) - (users[a.user_id]?.message_count ?? 0))
+        .map((w) => fmtUser(w.user_id, `${w.repeat_count}次复读`));
+    })();
+
     const out = {
       fastestResponder: fastestResponder
         ? fastestResponder.winners.map((w) => fmtUser(w.user_id, `${(w.median_reply_latency_seconds! / 60).toFixed(1)}分钟`))
@@ -207,6 +222,7 @@ const Landing: React.FC = () => {
       featuredMessageKing: featuredMessageKing
         ? featuredMessageKing.winners.map((w) => fmtUser(w.user_id, `${w.featured_message_count}条`))
         : null,
+      repeatParrot,
     } as any;
 
     // Merge 闪撤忍者 from backend hall_of_fame.json if available
@@ -214,6 +230,11 @@ const Landing: React.FC = () => {
       out.withdrawNinja = hallOfFameFromFile.withdrawNinja;
     } else {
       out.withdrawNinja = null;
+    }
+
+    // Merge 复读狂魔 from backend hall_of_fame.json if available
+    if (hallOfFameFromFile && hallOfFameFromFile.repeatParrot) {
+      out.repeatParrot = hallOfFameFromFile.repeatParrot;
     }
 
     return out;

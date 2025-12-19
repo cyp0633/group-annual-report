@@ -19,6 +19,7 @@ export interface HallOfFame {
   emojiArtist: HallOfFameWinners;
   inquisitor: HallOfFameWinners;
   novelist: HallOfFameWinners;
+  repeatParrot: HallOfFameWinners;
   attendanceKing: HallOfFameWinners;
   checkInKing: HallOfFameWinners;
   featuredMessageKing: HallOfFameWinners;
@@ -147,6 +148,15 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
       titleClass: 'text-yellow-300',
       valuePrefix: '精华 ',
       delay: 2.2,
+    },
+    {
+      key: 'repeatParrot',
+      icon: '🦜',
+      title: '复读狂魔',
+      containerClass: 'bg-gradient-to-br from-slate-900/30 via-green-900/20 to-emerald-900/30 backdrop-blur-md border border-emerald-500/30',
+      titleClass: 'text-emerald-300',
+      valuePrefix: '累计 ',
+      delay: 2.25,
     },
   ];
 

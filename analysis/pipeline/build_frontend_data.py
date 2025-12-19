@@ -475,8 +475,25 @@ def main():
             value = f"{min_avg:.1f}秒"
             withdraw_winners.append({"userId": uid, "nickname": nickname, "value": value})
 
+    # --- Add 复读狂魔 award (most repeats within 15 minutes) ---
+    repeat_winners = []
+    if user_stats:
+        repeat_counts = {uid: stats.get("repeat_count", 0) for uid, stats in user_stats.items()}
+        if repeat_counts:
+            max_repeat = max(repeat_counts.values())
+            if max_repeat > 0:
+                for uid, count in repeat_counts.items():
+                    if count == max_repeat:
+                        nickname = users.get(str(uid), {}).get("nickname") or str(uid)
+                        repeat_winners.append({
+                            "userId": uid,
+                            "nickname": nickname,
+                            "value": f"{int(count)}次复读",
+                        })
+
     hall_of_fame = {
-        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None))
+        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None)),
+        "repeatParrot": (repeat_winners[0] if len(repeat_winners) == 1 else (repeat_winners if repeat_winners else None)),
     }
     write_json(f"{args.out}/hall_of_fame.json", hall_of_fame)
 

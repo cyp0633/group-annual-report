@@ -109,6 +109,7 @@ export interface UserMap {
     topic_participation_count: number;
     reply_received_count: number;
     withdrawn_message_count?: number;
+    repeat_count?: number;
     longest_gap_break?: number;
     featured_message_count?: number;
     user_id?: number;

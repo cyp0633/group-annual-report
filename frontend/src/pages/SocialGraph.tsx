@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState, useRef } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { useData } from '../contexts/DataContext';
 import { Link } from 'react-router-dom';
+import UserAvatar from '../components/ui/UserAvatar';
 
 const SocialGraph: React.FC = () => {
   const { loadGraphData, graphData, isLoading, socialCentrality, loadSocialCentrality, users } = useData();
@@ -95,22 +96,28 @@ const SocialGraph: React.FC = () => {
           color = `rgb(${255}, ${150 - t * 70}, ${50 - t * 50})`;
         }
         
+        const avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${node.id}&s=100`;
+
         return {
           id: String(node.id),
           name: node.name || String(node.id),
           value: val,
           centrality: centrality,
-          symbolSize: Math.min(50, Math.max(8, Math.sqrt(val) * 3 + normalizedPagerank * 20)),
+          symbol: `image://${avatarUrl}`,
+          symbolSize: Math.min(60, Math.max(20, Math.sqrt(val) * 3 + normalizedPagerank * 25)),
           itemStyle: {
             color: color,
-            borderColor: selectedNode === String(node.id) ? '#fff' : 'rgba(255,255,255,0.2)',
-            borderWidth: selectedNode === String(node.id) ? 3 : 1,
+            borderColor: color,
+            borderWidth: selectedNode === String(node.id) ? 4 : 2,
             shadowBlur: selectedNode === String(node.id) ? 20 : 5,
             shadowColor: color
           },
           label: {
             show: normalizedPagerank > 0.6 || val > 30,
-            fontSize: 10 + normalizedPagerank * 6
+            fontSize: 10 + normalizedPagerank * 6,
+            color: '#eee',
+            textBorderColor: '#000',
+            textBorderWidth: 2
           }
         };
       });
@@ -155,11 +162,16 @@ const SocialGraph: React.FC = () => {
           if (params.dataType === 'node') {
             const node = params.data;
             const centrality = node.centrality;
+            const avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${node.id}&s=100`;
+            
             if (centrality) {
               const influence = centrality.pagerank > 0.01 ? '⭐'.repeat(Math.min(5, Math.ceil(centrality.pagerank * 200))) : '☆';
               return `
                 <div style="padding: 12px; min-width: 200px;">
-                  <div style="font-weight: bold; font-size: 14px; margin-bottom: 8px; color: #4FC3F7;">${node.name}</div>
+                  <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+                    <img src="${avatarUrl}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 2px solid #4FC3F7;" onerror="this.style.display='none'"/>
+                    <div style="font-weight: bold; font-size: 14px; color: #4FC3F7;">${node.name}</div>
+                  </div>
                   <div style="border-top: 1px solid #333; padding-top: 8px; margin-top: 4px;">
                     <div style="margin: 4px 0;"><span style="color: #888;">互动权重:</span> <span style="color: #4FC3F7; font-weight: bold;">${centrality.degree.toLocaleString()}</span></div>
                     <div style="margin: 4px 0;"><span style="color: #888;">影响力:</span> ${influence} <span style="color: #FFB74D; font-weight: bold;">${centrality.pagerank.toFixed(4)}</span></div>
@@ -467,6 +479,7 @@ const SocialGraph: React.FC = () => {
                    >
                      <div className="flex items-center gap-2 flex-1 min-w-0">
                        <span className="text-yellow-400 font-bold text-sm shrink-0">#{idx + 1}</span>
+                       <UserAvatar userId={u.user_id} nickname={u.nickname} className="w-6 h-6 text-[10px]" />
                        <span className="text-gray-200 text-sm truncate group-hover:text-white transition-colors">
                          {u.nickname}
                        </span>
@@ -498,6 +511,7 @@ const SocialGraph: React.FC = () => {
                    >
                      <div className="flex items-center gap-2 flex-1 min-w-0">
                        <span className="text-purple-400 font-bold text-sm shrink-0">#{idx + 1}</span>
+                       <UserAvatar userId={u.user_id} nickname={u.nickname} className="w-6 h-6 text-[10px]" />
                        <span className="text-gray-200 text-sm truncate group-hover:text-white transition-colors">
                          {u.nickname}
                        </span>
@@ -526,6 +540,7 @@ const SocialGraph: React.FC = () => {
                    >
                      <div className="flex items-center gap-2 flex-1 min-w-0">
                        <span className="text-cyan-400 font-bold text-sm shrink-0">#{idx + 1}</span>
+                       <UserAvatar userId={u.user_id} nickname={u.nickname} className="w-6 h-6 text-[10px]" />
                        <span className="text-gray-200 text-sm truncate group-hover:text-white transition-colors">
                          {u.nickname}
                        </span>

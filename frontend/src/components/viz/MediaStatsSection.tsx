@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import type { MediaStats, UserMap } from '../../types/data';
+import UserAvatar from '../ui/UserAvatar';
 
 interface MediaStatsSectionProps {
   mediaStats: MediaStats;
@@ -135,11 +136,11 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 2.0 }}
-        className="grid md:grid-cols-2 lg:grid-cols-4 gap-6"
+        className="grid md:grid-cols-2 lg:grid-cols-4 gap-3"
       >
         {/* 语音王 */}
         {rankings.voice_top3.length > 0 && (
-          <div className="bg-linear-to-br from-purple-900/30 to-indigo-900/30 backdrop-blur-md border border-purple-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-purple-900/30 to-indigo-900/30 backdrop-blur-md border border-purple-500/30 rounded-xl p-3">
             <h3 className="text-lg font-bold mb-4 text-purple-400 flex items-center gap-2">
               🎙️ 语音王 TOP 3
             </h3>
@@ -150,13 +151,24 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 return (
                   <div
                     key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg"
+                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
                   >
-                    <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
-                      {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
+                    <div className="relative shrink-0">
+                      <UserAvatar 
+                        userId={userId} 
+                        nickname={nickname} 
+                        className="w-10 h-10 text-xs" 
+                      />
+                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
+                        index === 0 ? 'bg-yellow-400 text-black' : 
+                        index === 1 ? 'bg-gray-300 text-black' : 
+                        'bg-amber-600 text-white'
+                      }`}>
+                        {index + 1}
+                      </div>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate">{nickname}</div>
+                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 条语音</div>
                     </div>
                   </div>
@@ -168,7 +180,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
         {/* 发图达人 */}
         {rankings.image_top3.length > 0 && (
-          <div className="bg-linear-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30 rounded-xl p-3">
             <h3 className="text-lg font-bold mb-4 text-pink-300 flex items-center gap-2">
               🖼️ 发图达人 TOP 3
             </h3>
@@ -179,13 +191,24 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 return (
                   <div
                     key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg"
+                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
                   >
-                    <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
-                      {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
+                    <div className="relative shrink-0">
+                      <UserAvatar 
+                        userId={userId} 
+                        nickname={nickname} 
+                        className="w-10 h-10 text-xs" 
+                      />
+                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
+                        index === 0 ? 'bg-yellow-400 text-black' : 
+                        index === 1 ? 'bg-gray-300 text-black' : 
+                        'bg-amber-600 text-white'
+                      }`}>
+                        {index + 1}
+                      </div>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate">{nickname}</div>
+                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 张图片</div>
                     </div>
                   </div>
@@ -197,7 +220,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
         {/* 分享达人 */}
         {rankings.share_top3.length > 0 && (
-          <div className="bg-linear-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30 rounded-xl p-3">
             <h3 className="text-lg font-bold mb-4 text-cyan-400 flex items-center gap-2">
               🔗 分享达人 TOP 3
             </h3>
@@ -208,13 +231,24 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 return (
                   <div
                     key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg"
+                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
                   >
-                    <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
-                      {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
+                    <div className="relative shrink-0">
+                      <UserAvatar 
+                        userId={userId} 
+                        nickname={nickname} 
+                        className="w-10 h-10 text-xs" 
+                      />
+                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
+                        index === 0 ? 'bg-yellow-400 text-black' : 
+                        index === 1 ? 'bg-gray-300 text-black' : 
+                        'bg-amber-600 text-white'
+                      }`}>
+                        {index + 1}
+                      </div>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate">{nickname}</div>
+                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 次分享</div>
                     </div>
                   </div>
@@ -226,7 +260,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
         {/* 学术高人 */}
         {rankings.academic_top3.length > 0 && (
-          <div className="bg-linear-to-br from-emerald-900/30 to-teal-900/30 backdrop-blur-md border border-emerald-500/30 rounded-xl p-6">
+          <div className="bg-linear-to-br from-emerald-900/30 to-teal-900/30 backdrop-blur-md border border-emerald-500/30 rounded-xl p-3">
             <h3 className="text-lg font-bold mb-4 text-emerald-400 flex items-center gap-2">
               📚 学术高人 TOP 3
             </h3>
@@ -237,13 +271,24 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 return (
                   <div
                     key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg"
+                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
                   >
-                    <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
-                      {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
+                    <div className="relative shrink-0">
+                      <UserAvatar 
+                        userId={userId} 
+                        nickname={nickname} 
+                        className="w-10 h-10 text-xs" 
+                      />
+                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
+                        index === 0 ? 'bg-yellow-400 text-black' : 
+                        index === 1 ? 'bg-gray-300 text-black' : 
+                        'bg-amber-600 text-white'
+                      }`}>
+                        {index + 1}
+                      </div>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate">{nickname}</div>
+                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 份资料</div>
                     </div>
                   </div>

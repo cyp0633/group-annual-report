@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
+import UserAvatar from '../ui/UserAvatar';
 
 export interface HallOfFameEntry {
   userId: number;
@@ -194,19 +195,31 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
             <div className={`text-lg font-bold mb-2 ${cfg.titleClass}`}>{cfg.title}</div>
 
             {winners.length === 1 ? (
-              <>
+              <div className="flex flex-col items-center">
+                <UserAvatar 
+                  userId={winners[0].userId} 
+                  nickname={winners[0].nickname} 
+                  className="w-16 h-16 mb-2 text-2xl" 
+                />
                 <div className="text-2xl font-black text-white mb-1">{winners[0].nickname}</div>
                 <div className="text-sm text-gray-400">
                   {cfg.valuePrefix ? `${cfg.valuePrefix}${winners[0].value}` : winners[0].value}
                 </div>
-              </>
+              </div>
             ) : (
               <div className="mt-1 space-y-3">
                 {winners.map((winner) => (
-                  <div key={winner.userId}>
-                    <div className="text-lg font-black text-white leading-tight">{winner.nickname}</div>
-                    <div className="text-xs text-gray-400">
-                      {cfg.valuePrefix ? `${cfg.valuePrefix}${winner.value}` : winner.value}
+                  <div key={winner.userId} className="flex items-center justify-center gap-3 text-left">
+                    <UserAvatar 
+                      userId={winner.userId} 
+                      nickname={winner.nickname} 
+                      className="w-10 h-10 text-sm shrink-0" 
+                    />
+                    <div>
+                      <div className="text-lg font-black text-white leading-tight">{winner.nickname}</div>
+                      <div className="text-xs text-gray-400">
+                        {cfg.valuePrefix ? `${cfg.valuePrefix}${winner.value}` : winner.value}
+                      </div>
                     </div>
                   </div>
                 ))}

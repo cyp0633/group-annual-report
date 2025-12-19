@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import type { Topic, UserMap } from '../types/data';
 import { cn } from '../utils/cn';
+import UserAvatar from './ui/UserAvatar';
 
 interface TimelineItemProps {
   topic: Topic;
@@ -31,7 +32,7 @@ const TimelineItem: React.FC<TimelineItemProps> = ({ topic, users, index, onClic
       )}>
         {/* Connector Line Dot (Only for major items) */}
         {!compact && (
-           <div className="absolute left-[-41px] md:left-[-41px] top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-cyan-500 shadow-[0_0_10px_rgba(34,211,238,0.5)] z-10 group-hover:scale-125 transition-transform" />
+           <div className="absolute -left-10.25 md:-left-10.25 top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-cyan-500 shadow-[0_0_10px_rgba(34,211,238,0.5)] z-10 group-hover:scale-125 transition-transform" />
         )}
         
         {/* Content */}
@@ -78,9 +79,12 @@ const TimelineItem: React.FC<TimelineItemProps> = ({ topic, users, index, onClic
                    {/* Avatars preview */}
                    <div className="flex -space-x-2 ml-auto">
                      {topic.participants && topic.participants.slice(0, 5).map(uid => (
-                       <div key={uid} className="w-6 h-6 rounded-full bg-slate-700 border border-slate-900 flex items-center justify-center text-[10px] text-white overflow-hidden cursor-help" title={users[uid]?.nickname || uid.toString()}>
-                         {(users[uid]?.nickname || String(uid))[0]}
-                       </div>
+                       <UserAvatar 
+                         key={uid}
+                         userId={uid} 
+                         nickname={users[uid]?.nickname || String(uid)} 
+                         className="w-6 h-6 text-[10px] border border-slate-900" 
+                       />
                      ))}
                    </div>
                  </>

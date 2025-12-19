@@ -3,6 +3,7 @@ import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@
 import { X, MessageSquare, Users, Star, Clock, RotateCcw } from 'lucide-react';
 import type { Topic, UserMap } from '../types/data';
 import { useData } from '../contexts/DataContext';
+import UserAvatar from './ui/UserAvatar';
 
 interface TopicDetailModalProps {
   topic: Topic | null;
@@ -145,9 +146,11 @@ const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClo
                        <div className="flex flex-wrap gap-2">
                          {extra.top_participants.slice(0, 8).map(p => (
                            <div key={p.user_id} className="flex items-center gap-2 bg-white/5 px-3 py-2 rounded-lg border border-white/10">
-                             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white">
-                               {(users[p.user_id]?.nickname || String(p.user_id))[0]}
-                             </div>
+                             <UserAvatar 
+                               userId={p.user_id} 
+                               nickname={users[p.user_id]?.nickname || String(p.user_id)} 
+                               className="w-8 h-8 text-xs" 
+                             />
                              <div>
                                <div className="text-xs text-white font-medium">
                                  {users[p.user_id]?.nickname || p.user_id}
@@ -169,10 +172,12 @@ const TopicDetailModal: React.FC<TopicDetailModalProps> = ({ topic, users, onClo
                       <div className="flex flex-wrap gap-3">
                          {topic.participants.slice(0, 15).map(uid => (
                             <div key={uid} className="flex items-center gap-2 bg-white/5 pr-3 rounded-full">
-                               <div className="w-8 h-8 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-bold text-white">
-                                  {(users[uid]?.nickname || String(uid))[0]}
-                               </div>
-                               <span className="text-xs text-gray-300 max-w-[80px] truncate">
+                               <UserAvatar 
+                                  userId={uid} 
+                                  nickname={users[uid]?.nickname || String(uid)} 
+                                  className="w-8 h-8 text-xs" 
+                               />
+                               <span className="text-xs text-gray-300 max-w-20 truncate">
                                   {users[uid]?.nickname || uid}
                                </span>
                             </div>

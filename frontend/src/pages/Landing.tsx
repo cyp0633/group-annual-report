@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import TopicGalaxy from '../components/TopicGalaxy';
 import MediaStatsSection from '../components/viz/MediaStatsSection';
 import AwardsSection from '../components/viz/AwardsSection';
+import UserAvatar from '../components/ui/UserAvatar';
 import { useInView, useMotionValue, useSpring, motion } from 'framer-motion';
 
 const AnimatedNumber = ({ value }: { value: number }) => {
@@ -468,11 +469,16 @@ const Landing: React.FC = () => {
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ delay: 1.1 + idx * 0.05 }}
-                  className="bg-linear-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform"
+                  className="bg-linear-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform flex flex-col items-center"
                 >
-                  <div className="text-4xl mb-3">🗣️</div>
+                  {/* <div className="text-4xl mb-3">🗣️</div> */}
                   <div className="text-2xl font-bold text-emerald-300 mb-2">{item.monthLabel}</div>
                   <div className="text-sm text-emerald-200/70 mb-2">屁话王</div>
+                  <UserAvatar 
+                    userId={item.userId} 
+                    nickname={item.nickname} 
+                    className="w-16 h-16 mb-2 text-2xl" 
+                  />
                   <div className="text-2xl font-black text-white mb-1">{item.nickname}</div>
                   <div className="text-sm text-gray-400">
                     {pihuawangMetric === 'messages'

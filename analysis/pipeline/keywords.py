@@ -17,35 +17,43 @@ except ImportError:
 
 
 def load_stopwords(stopwords_path: Optional[str] = None) -> Set[str]:
-    """Load stopwords from file or use default set."""
+    """Load stopwords from file or use default set.
+    
+    Args:
+        stopwords_path: Custom path to stopwords file. If None, auto-loads
+                       chinese_stopwords.txt from the same directory.
+    
+    Returns:
+        Set of stopwords to filter out
+    """
     stopwords: Set[str] = set()
 
-    # Default Chinese stopwords (common ones)
-    default_stopwords = {
-        "的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都", "一", "一个",
-        "上", "也", "很", "到", "说", "要", "去", "你", "会", "着", "没有", "看", "好",
-        "自己", "这", "那", "他", "她", "它", "们", "这", "那", "这", "那", "这", "那",
-        "啊", "呢", "吧", "吗", "哦", "嗯", "哈", "呀", "唉", "诶", "欸", "额", "呃",
-        "确实", "可以", "是的", "对", "ok", "OK", "kk", "Kk", "kkk", "666", "6",
-        "确实", "可以", "是的", "对", "ok", "OK", "kk", "Kk", "kkk", "666", "6",
-        "确实", "可以", "是的", "对", "ok", "OK", "kk", "Kk", "kkk", "666", "6",
-        "哈哈", "哈哈哈", "哈哈哈哈", "哈哈哈哈哈", "啊啊", "啊啊啊", "啊啊啊啊",
-        "表情", "图片", "视频", "语音",
-        "什么", "这个", "那个", "就是", "不是", "但是", "然后", "现在", "怎么", "时候",
-        "我们", "你们", "他们", "因为", "所以", "其实", "这样", "那样", "一下",
-    }
-
-    stopwords.update(default_stopwords)
-
+    # Auto-load chinese_stopwords.txt from the same directory
+    if stopwords_path is None:
+        module_dir = Path(__file__).parent
+        default_path = module_dir / "chinese_stopwords.txt"
+        if default_path.exists():
+            stopwords_path = str(default_path)
+    
+    # Load from file if provided
     if stopwords_path and Path(stopwords_path).exists():
         try:
             with open(stopwords_path, "r", encoding="utf-8") as f:
                 for line in f:
-                    word = line.strip()
-                    if word:
-                        stopwords.add(word)
-        except Exception:
-            pass
+                    line = line.strip()
+                    # Skip comments and empty lines
+                    if line and not line.startswith("#"):
+                        stopwords.add(line)
+        except Exception as e:
+            print(f"[WARNING] Failed to load stopwords from {stopwords_path}: {e}")
+    
+    # Minimal fallback if file loading fails
+    if not stopwords:
+        stopwords = {
+            "的", "了", "在", "是", "我", "有", "和", "就", "不", "人", "都",
+            "啊", "呢", "吧", "吗", "哦", "嗯", "哈",
+            "这个", "那个", "怎么", "还是", "好像", "看看",
+        }
 
     return stopwords
 
@@ -68,20 +76,60 @@ def normalize_text_for_keywords(text: str) -> str:
 
 
 def is_valid_keyword(word: str, stopwords: Set[str]) -> bool:
-    """Check if a word is a valid keyword."""
-    if not word or len(word) < 2:
+    """Check if a word is a valid keyword with enhanced filtering.
+    
+    Args:
+        word: The word to check
+        stopwords: Set of stopwords to filter
+    
+    Returns:
+        True if the word is a valid keyword, False otherwise
+    """
+    if not word:
         return False
+    
+    # Check stopwords first (most common case)
     if word in stopwords:
         return False
-    # Filter single character (except Chinese)
-    if len(word) == 1 and not "\u4e00" <= word <= "\u9fff":
+    
+    # Filter very short words (but keep single meaningful Chinese chars)
+    if len(word) < 2:
+        # Allow meaningful single Chinese characters (nouns, not particles)
+        if len(word) == 1 and "\u4e00" <= word <= "\u9fff":
+            # Still filter common single-char particles
+            if word in {"的", "了", "在", "是", "我", "有", "和", "就", "不", "都", "很", "也"}:
+                return False
+            return True
         return False
-    # Filter pure numbers
+    
+    # Filter pure numbers and number-like patterns
     if word.isdigit():
         return False
-    # Filter URL/AT/EMOJI placeholders
-    if word in ("<URL>", "<AT>", "<EMOJI>"):
+    if re.match(r'^[0-9]+$', word):
         return False
+    
+    # Filter repeated character patterns (哈哈哈, hhh, etc.)
+    if len(word) >= 2:
+        # Check if all characters are the same
+        if len(set(word)) == 1:
+            return False
+        # Check for AA pattern (看看, 想想)
+        if len(word) == 2 and word[0] == word[1]:
+            # These are verb reduplication, usually low-info
+            return False
+    
+    # Filter pure punctuation or special chars
+    if re.match(r'^[^\w\u4e00-\u9fff]+$', word):
+        return False
+    
+    # Filter placeholder patterns
+    if word in ("<URL>", "<AT>", "<EMOJI>", "<MEDIA>"):
+        return False
+    
+    # Filter English single letters
+    if len(word) == 1 and word.isalpha() and word.isascii():
+        return False
+    
     return True
 
 

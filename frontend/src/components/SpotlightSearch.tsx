@@ -4,6 +4,7 @@ import { useData } from '../contexts/DataContext';
 import { Dialog, DialogPanel, Transition, TransitionChild } from '@headlessui/react';
 import { Search, User, MessageSquare } from 'lucide-react';
 import Fuse from 'fuse.js';
+import { deduplicateTimelineByTopicId } from '../utils/timelineUtils';
 
 const SpotlightSearch: React.FC = () => {
   const { timeline, users } = useData();
@@ -27,7 +28,10 @@ const SpotlightSearch: React.FC = () => {
   const fuse = useMemo(() => {
     if (!timeline.length && !Object.keys(users).length) return null;
 
-    const topicDocs = timeline.map(t => ({
+    // Deduplicate timeline by topic_id (keep first occurrence)
+    const uniqueTimeline = deduplicateTimelineByTopicId(timeline);
+
+    const topicDocs = uniqueTimeline.map(t => ({
       type: 'topic',
       id: t.topic_id,
       title: t.title,

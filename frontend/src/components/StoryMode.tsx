@@ -4,6 +4,7 @@ import { X, Download } from 'lucide-react';
 import html2canvas from 'html2canvas-pro';
 import type { Topic, UserMap } from '../types/data';
 import { useData } from '../contexts/DataContext';
+import { deduplicateTimelineByTopicId } from '../utils/timelineUtils';
 import MetricCard from './viz/MetricCard';
 import RadarChart from './viz/RadarChart';
 import BingoGrid from './viz/BingoGrid';
@@ -89,10 +90,15 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
 
     // 2. Top Topics
     // Filter topics where user is a participant
-    const myTopics = timeline.filter(t => (t.participants || []).includes(user.user_id));
-    const sortedTopics = myTopics.sort((a, b) => (b.intensity || 0) - (a.intensity || 0)); // Or by some other metric?
-    // Actually maybe by message count within topic? We don't have per-user-per-topic msg count in Topic struct easily 
-    // without parsing messages. Let's use Topic global importance for now or just recent ones.
+    // IMPORTANT: Deduplicate by topic_id since timeline may have multiple monthly entries for same topic
+    const myTopicsRaw = timeline.filter(t => (t.participants || []).includes(user.user_id));
+    const myTopics = deduplicateTimelineByTopicId(myTopicsRaw);
+    const sortedTopics = myTopics.sort((a, b) => {
+      // Use total_topic_messages if available, otherwise fall back to messages
+      const aTotal = (a as any).total_topic_messages || a.messages || a.message_count || 0;
+      const bTotal = (b as any).total_topic_messages || b.messages || b.message_count || 0;
+      return bTotal - aTotal;
+    });
     const topTopics = sortedTopics.slice(0, 3);
 
     // 3. Best Friend (Jaccard Similarity)

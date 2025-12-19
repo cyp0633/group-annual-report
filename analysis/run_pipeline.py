@@ -229,7 +229,7 @@ def build_frontend_assets(
     written.append(meta_path)
 
     timeline_path = out_dir / "timeline.json"
-    write_json(str(timeline_path), build_timeline(enriched_topics))
+    write_json(str(timeline_path), build_timeline(enriched_topics, segments))
     written.append(timeline_path)
 
     users_path = out_dir / "users.json"

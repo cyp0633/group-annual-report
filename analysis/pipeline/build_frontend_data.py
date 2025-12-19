@@ -134,6 +134,11 @@ def build_timeline(
     - For each month, check if activity meets threshold (relative to topic size)
     - Use the timestamp of the largest segment in that month as the display date
     - This spreads topics across the timeline based on actual discussion distribution
+    
+    IMPORTANT: timeline.json may contain multiple entries with the SAME topic_id
+    (one per month). Frontend code should deduplicate by topic_id when calculating
+    statistics like total topic counts, overlaps, etc. Use deduplicateTimelineByTopicId()
+    utility in the frontend for this purpose.
     """
     timeline = []
     

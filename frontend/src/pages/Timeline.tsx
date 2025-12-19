@@ -2,7 +2,7 @@ import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { useData } from '../contexts/DataContext';
 import { Link, useSearchParams } from 'react-router-dom';
 import TimelineItem from '../components/TimelineItem';
-import StreamgraphNavigator from '../components/viz/StreamgraphNavigator';
+import MonthlyTopTopicsBarChart from '../components/viz/MonthlyTopTopicsBarChart';
 import TopicDetailModal from '../components/TopicDetailModal';
 import YearCalendarHeatmap from '../components/viz/YearCalendarHeatmap';
 import WordCloudCanvas from '../components/viz/WordCloudCanvas';
@@ -157,12 +157,9 @@ const Timeline: React.FC = () => {
         {/* Navigator Chart */}
         <div className="mb-12">
             <h2 className="text-2xl font-bold mb-6 text-transparent bg-clip-text bg-linear-to-r from-cyan-400 to-blue-500">
-              2025 年度时间流
+              每月话题热度排行
             </h2>
-            <StreamgraphNavigator topics={timeline} onMonthClick={scrollToMonth} />
-            <p className="text-xs text-gray-500 text-center mt-2">
-              点击图表可跳转至对应月份
-            </p>
+            <MonthlyTopTopicsBarChart topics={timeline} onMonthClick={scrollToMonth} topN={5} />
         </div>
 
         {/* Activity Calendar Heatmap */}

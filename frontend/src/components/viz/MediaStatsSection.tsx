@@ -1,6 +1,5 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
 import type { MediaStats, UserMap } from '../../types/data';
 
 interface MediaStatsSectionProps {
@@ -149,10 +148,9 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 const user = users[String(userId)];
                 const nickname = user?.nickname || String(userId);
                 return (
-                  <Link
+                  <div
                     key={userId}
-                    to={`/report?qq=${userId}`}
-                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors"
+                    className="flex items-center gap-3 p-2 rounded-lg"
                   >
                     <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
                       {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
@@ -161,7 +159,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                       <div className="text-white font-medium truncate">{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 条语音</div>
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>
@@ -179,10 +177,9 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 const user = users[String(userId)];
                 const nickname = user?.nickname || String(userId);
                 return (
-                  <Link
+                  <div
                     key={userId}
-                    to={`/report?qq=${userId}`}
-                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors"
+                    className="flex items-center gap-3 p-2 rounded-lg"
                   >
                     <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
                       {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
@@ -191,7 +188,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                       <div className="text-white font-medium truncate">{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 张图片</div>
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>
@@ -209,10 +206,9 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 const user = users[String(userId)];
                 const nickname = user?.nickname || String(userId);
                 return (
-                  <Link
+                  <div
                     key={userId}
-                    to={`/report?qq=${userId}`}
-                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors"
+                    className="flex items-center gap-3 p-2 rounded-lg"
                   >
                     <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
                       {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
@@ -221,7 +217,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                       <div className="text-white font-medium truncate">{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 次分享</div>
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>
@@ -239,10 +235,9 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                 const user = users[String(userId)];
                 const nickname = user?.nickname || String(userId);
                 return (
-                  <Link
+                  <div
                     key={userId}
-                    to={`/report?qq=${userId}`}
-                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors"
+                    className="flex items-center gap-3 p-2 rounded-lg"
                   >
                     <div className={`text-2xl ${index === 0 ? 'scale-125' : ''}`}>
                       {index === 0 ? '🥇' : index === 1 ? '🥈' : '🥉'}
@@ -251,7 +246,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                       <div className="text-white font-medium truncate">{nickname}</div>
                       <div className="text-xs text-gray-400">{count} 份资料</div>
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>

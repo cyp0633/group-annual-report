@@ -782,6 +782,9 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                         ))}
                       </div>
                     )}
+                    <p className="text-[10px] text-gray-500 leading-snug pt-1">
+                      以上文字由 AI 大模型生成，不代表任何人类观点，仅供娱乐
+                    </p>
                   </div>
                 ) : (
                   <div className="text-sm text-gray-500">

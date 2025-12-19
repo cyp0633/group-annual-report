@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, Download } from 'lucide-react';
+import html2canvas from 'html2canvas-pro';
 import type { Topic, UserMap } from '../types/data';
 import { useData } from '../contexts/DataContext';
 import MetricCard from './viz/MetricCard';
@@ -55,6 +56,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     loadUserActivityMetrics,
     loadUserCheckInStreakDays,
     loadUserAnnualSummaries,
+    mediaStats,
   } = useData();
 
   useEffect(() => {
@@ -183,23 +185,47 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         </div>
       )
     },
-    // Slide 1: Activity
+    // Slide 1: Activity Overview
     {
       bg: "bg-gradient-to-bl from-slate-900 to-cyan-900",
       content: (
         <div className="flex flex-col items-center justify-center h-full text-center p-8">
            <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">年度活跃度</h3>
-           <motion.div initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mb-8">
+           <motion.div initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mb-12">
              <div className="text-7xl font-black text-cyan-400 mb-2">{user.message_count.toLocaleString()}</div>
              <div className="text-xl">条消息</div>
            </motion.div>
 
+           <motion.div initial={{ y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.3 }} className="bg-white/10 p-8 rounded-3xl backdrop-blur-sm border border-white/10 mb-8 w-full max-w-md">
+              <p className="text-2xl leading-relaxed mb-4">
+                你击败了全群 <span className="text-yellow-400 font-bold text-4xl">{stats.percentile}%</span> 的用户
+              </p>
+              <div className="w-full bg-gray-700 h-2 rounded-full overflow-hidden mb-2">
+                 <motion.div 
+                   initial={{ width: 0 }} 
+                   animate={{ width: `${stats.percentile}%` }} 
+                   transition={{ delay: 0.8, duration: 1 }}
+                   className="h-full bg-yellow-400"
+                 />
+              </div>
+              <p className="text-sm text-gray-400">全群排名第 {stats.rank}</p>
+           </motion.div>
+        </div>
+      )
+    },
+    // Slide 2: Activity Details
+    {
+      bg: "bg-gradient-to-bl from-slate-900 to-cyan-900",
+      content: (
+        <div className="flex flex-col items-center justify-center h-full text-center p-8">
+           <h3 className="text-gray-400 text-lg mb-8 uppercase tracking-widest">活跃详情</h3>
+           
            {(activityMetric || longestStreakDays !== null || user.featured_message_count || user.repeat_count !== undefined) && (
              <motion.div
                initial={{ y: 30, opacity: 0 }}
                animate={{ y: 0, opacity: 1 }}
                transition={{ delay: 0.25 }}
-               className="grid grid-cols-2 md:grid-cols-4 gap-4 w-full max-w-2xl mx-auto mb-6"
+               className="grid grid-cols-2 gap-4 w-full max-w-md mx-auto mb-8"
              >
                <MetricCard
                  icon="🏅"
@@ -224,19 +250,16 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
              </motion.div>
            )}
 
-           <motion.div initial={{ y: 50, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.3 }} className="bg-white/10 p-6 rounded-2xl backdrop-blur-sm border border-white/10 mb-6">
-              <p className="text-2xl leading-relaxed">
-                你击败了全群 <span className="text-yellow-400 font-bold text-3xl">{stats.percentile}%</span> 的用户
-              </p>
-              <p className="text-sm text-gray-400 mt-2">全群排名第 {stats.rank}</p>
+           <motion.div initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.5 }} className="bg-white/5 p-6 rounded-2xl border border-cyan-500/30 text-sm text-gray-300 w-full max-w-md">
+             <div className="flex justify-between items-center mb-2">
+                <div className="text-lg font-bold text-cyan-200">撤回消息</div>
+                <div className="text-3xl font-black text-white">{withdrawnCount.toLocaleString()}</div>
+             </div>
+             <div className="text-left text-[11px] text-gray-500">注：已撤回的消息内容不可见且未被解析</div>
            </motion.div>
-           <motion.div initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.5 }} className="bg-white/5 p-4 rounded-xl border border-cyan-500/30 text-sm text-gray-300">
-             <div className="text-lg font-bold text-cyan-200">撤回消息</div>
-             <div className="text-3xl font-black text-white my-1">{withdrawnCount.toLocaleString()}</div>
-             <div className="text-[11px] text-gray-500">注：已撤回的消息内容不可见且未被解析</div>
-           </motion.div>
+           
            {messagingStyle && (
-             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }} className="flex items-center gap-2 text-lg">
+             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }} className="flex items-center gap-2 text-lg mt-8">
                <span className="text-2xl">
                  {messagingStyle.chronotype_label === "Night Owl" ? "🌙" : 
                   messagingStyle.chronotype_label === "Morning Person" ? "🌅" :
@@ -529,7 +552,6 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     {
       bg: "bg-gradient-to-br from-purple-900 via-indigo-900 to-slate-900",
       content: (() => {
-        const { mediaStats } = useData();
         const userMediaData = mediaStats?.by_user?.[String(user.user_id)];
         
         // 如果用户没有任何媒体数据，跳过此页面（在 slides.filter 中处理）
@@ -571,7 +593,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
         };
 
         return (
-          <div className="p-8 overflow-y-auto h-full">
+          <div className="p-8 overflow-y-auto h-full pb-24">
             <h3 className="text-yellow-400 mb-8 uppercase tracking-widest text-center">📱 你的多媒体画像</h3>
             
             <div className="max-w-2xl mx-auto space-y-6">
@@ -725,11 +747,11 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
 
               <div className="relative z-10 space-y-4 text-left">
                 <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-full bg-gray-700 flex items-center justify-center text-2xl font-bold">
+                  <div className="w-16 h-16 rounded-full bg-gray-700 flex items-center justify-center text-2xl font-bold text-white">
                     {user.nickname ? user.nickname[0] : '?'}
                   </div>
                   <div className="text-left">
-                    <div className="text-xl font-bold">{user.nickname}</div>
+                    <div className="text-xl font-bold text-white">{user.nickname}</div>
                     <div className="text-xs text-gray-400">QQ Group 2025 Report</div>
                   </div>
                 </div>
@@ -766,6 +788,13 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                     年度总结生成中，稍后再来看看。
                   </div>
                 )}
+                
+                <div className="pt-4 border-t border-white/10 flex justify-between items-end">
+                   <div className="text-[10px] text-gray-500">
+                      Generated by QQ Group Annual Report
+                   </div>
+                   <div className="text-xs font-mono text-gray-600">2025</div>
+                </div>
               </div>
            </motion.div>
 
@@ -775,7 +804,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
              transition={{ delay: 1 }}
              className="mt-8 text-xs text-gray-500"
            >
-             截图分享你的年度报告
+             点击右上角保存图片分享
            </motion.p>
         </div>
       )
@@ -786,6 +815,26 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     const newPage = page + newDirection;
     if (newPage >= 0 && newPage < slides.length) {
       setPage([newPage, newDirection]);
+    }
+  };
+
+  const handleSaveImage = async () => {
+    const element = document.getElementById('summary-card');
+    if (element) {
+      try {
+        const canvas = await html2canvas(element, {
+          backgroundColor: null,
+          scale: 2, // Higher resolution
+          useCORS: true,
+        });
+        const link = document.createElement('a');
+        link.download = `2025-annual-report-${user.nickname || user.user_id}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      } catch (err) {
+        console.error('Failed to save image:', err);
+        alert('保存图片失败，请尝试手动截图');
+      }
     }
   };
 
@@ -806,9 +855,16 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
       </div>
 
       {/* Controls */}
-      <button onClick={onClose} className="absolute top-6 right-6 z-20 p-2 hover:bg-white/10 rounded-full">
-        <X className="text-gray-400 hover:text-white" />
-      </button>
+      <div className="absolute top-6 right-6 z-20 flex gap-4">
+        {page === slides.length - 1 && (
+          <button onClick={handleSaveImage} className="p-2 hover:bg-white/10 rounded-full transition-colors" title="保存图片">
+            <Download className="text-gray-400 hover:text-white" />
+          </button>
+        )}
+        <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-full transition-colors">
+          <X className="text-gray-400 hover:text-white" />
+        </button>
+      </div>
 
       {/* Slide Content */}
       <div className="flex-1 relative overflow-hidden">
@@ -832,16 +888,16 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
       </div>
 
       {/* Navigation Areas */}
-      <div className="absolute inset-0 flex z-10">
-         <div className="w-1/3 h-full cursor-w-resize" onClick={() => paginate(-1)}></div>
-         <div className="w-1/3 h-full cursor-default"></div>{/* Middle click safe zone */}
-         <div className="w-1/3 h-full cursor-e-resize" onClick={() => paginate(1)}></div>
+      <div className="absolute inset-0 flex z-10 pointer-events-none">
+         <div className="w-1/5 h-full cursor-w-resize pointer-events-auto" onClick={() => paginate(-1)}></div>
+         <div className="flex-1 h-full"></div>{/* Middle safe zone for scrolling/interaction */}
+         <div className="w-1/5 h-full cursor-e-resize pointer-events-auto" onClick={() => paginate(1)}></div>
       </div>
       
       {/* Footer Hint */}
       <div className="absolute bottom-6 w-full text-center text-sm text-gray-500 pointer-events-none z-20">
          {page === 0 && "点击屏幕右侧继续 →"}
-         {page === slides.length - 1 && "长按保存图片 (手机) / 截图 (PC)"}
+         {page === slides.length - 1 && "点击右上角保存图片"}
       </div>
     </div>
   );

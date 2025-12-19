@@ -10,7 +10,10 @@ wheels/
 .venv
 
 *.json
+!frontend/**/*.json
+frontend/public/data/*
 *.jsonl
 *.bin
 *.npy
 *.db
+

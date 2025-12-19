@@ -159,6 +159,27 @@ def compute_user_stats(
         }
     )
 
+    def _normalize_content(text: str | None) -> str:
+        """Best-effort normalization for repeat detection."""
+        if not text:
+            return ""
+        text = " ".join(str(text).split())  # Collapse whitespace
+        return text.strip().lower()
+
+    # Track last-seen timestamp per normalized content (global, not per-user)
+    last_seen_by_content: Dict[str, datetime] = {}
+    repeat_counts: Counter[int] = Counter()
+    repeat_window = timedelta(minutes=15)
+
+    def _get_ts(msg: Dict[str, Any]) -> datetime | None:
+        ts_raw = msg.get("timestamp")
+        if not ts_raw:
+            return None
+        try:
+            return parse_ts(ts_raw)
+        except Exception:
+            return None
+
     # Build seq -> message lookup for reply tracking and featured message tracking
     seq_to_msg: Dict[int, Dict] = {}
     for msg in enriched_messages:
@@ -166,8 +187,8 @@ def compute_user_stats(
         if seq:
             seq_to_msg[seq] = msg
 
-    # First pass: collect basic stats
-    for msg in enriched_messages:
+    # First pass: collect basic stats and detect repeats (global within 15 minutes)
+    for msg in sorted(enriched_messages, key=lambda m: (_get_ts(m) or datetime.min, m.get("seq") or 0)):
         user_id = msg.get("sender_qq")
         if not user_id:
             continue
@@ -192,6 +213,15 @@ def compute_user_stats(
         if seq:
             # This will be counted in second pass
             pass
+
+        # Repeat detection
+        normalized = _normalize_content(msg.get("content"))
+        msg_ts = _get_ts(msg)
+        if normalized and msg_ts:
+            prev_ts = last_seen_by_content.get(normalized)
+            if prev_ts and (msg_ts - prev_ts) <= repeat_window:
+                repeat_counts[user_id] += 1
+            last_seen_by_content[normalized] = msg_ts
 
     # Second pass: count replies received
     for msg in enriched_messages:
@@ -237,6 +267,7 @@ def compute_user_stats(
             "reply_sent_count": stats["reply_sent"],
             "withdrawn_message_count": stats["withdrawn"],
             "featured_message_count": stats["featured_count"],
+            "repeat_count": int(repeat_counts.get(user_id, 0)),
             "longest_gap_break_hours": round(longest_gap.total_seconds() / 3600, 1) if longest_gap else 0,
             "longest_gap_break_start": gap_start.isoformat(sep=" ") if gap_start else None,
             "longest_gap_break_end": gap_end.isoformat(sep=" ") if gap_end else None,

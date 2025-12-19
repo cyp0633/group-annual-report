@@ -30,14 +30,16 @@ class LLMClient:
         retry_delay = retry_delay if retry_delay is not None else 1.0
         rate_limit_delay = rate_limit_delay if rate_limit_delay is not None else 0.1
 
-        # Check for DashScope API key first
+        # Prefer DashScope when a DashScope key is present, even if passed explicitly
         dashscope_key = os.environ.get("DASHSCOPE_API_KEY", "")
-        if dashscope_key and not api_key:
-            # Auto-use DashScope if DASHSCOPE_API_KEY is set
-            self.api_key = dashscope_key
+        use_dashscope = bool(dashscope_key) and (not api_key or api_key == dashscope_key)
+
+        if use_dashscope:
+            self.api_key = api_key or dashscope_key
+            # Default base_url to DashScope compatible endpoint unless caller overrides
             self.base_url = base_url or os.environ.get(
                 "OPENAI_BASE_URL",
-                "https://dashscope.aliyuncs.com/compatible-mode/v1"
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
             )
         else:
             # Use OpenAI-compatible API

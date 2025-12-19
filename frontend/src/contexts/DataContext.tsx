@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { 
   MetaData, 
   Topic, 
@@ -82,6 +82,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Track in-flight loads so repeated calls share the same promise instead of re-fetching
+  const loadingPromises = useRef<Record<string, Promise<void> | undefined>>({});
+
+  const runOnce = (key: string, alreadyLoaded: boolean, loader: () => Promise<void>) => {
+    if (alreadyLoaded) return Promise.resolve();
+    if (loadingPromises.current[key]) return loadingPromises.current[key];
+
+    const promise = (async () => {
+      try {
+        await loader();
+      } finally {
+        delete loadingPromises.current[key];
+      }
+    })();
+
+    loadingPromises.current[key] = promise;
+    return promise;
+  };
+
   const ymdToDayNumber = (ymd: string): number | null => {
     // ymd is expected: YYYY-MM-DD
     const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -157,8 +176,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loadCoreData();
   }, []);
 
-  const loadGraphData = async () => {
-    if (graphData) return;
+  const loadGraphData = async () => runOnce('graphData', !!graphData, async () => {
     try {
       const res = await fetch('/data/graph_data.json');
       const data = await res.json();
@@ -166,10 +184,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load graph data", err);
     }
-  };
+  });
 
-  const loadGlobalStats = async () => {
-    if (globalStats) return;
+  const loadGlobalStats = async () => runOnce('globalStats', !!globalStats, async () => {
     try {
       const res = await fetch('/data/global_stats.json');
       if (res.ok) {
@@ -179,10 +196,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load global stats", err);
     }
-  };
+  });
 
-  const loadTopicMetricsExtra = async () => {
-    if (topicMetricsExtra) return;
+  const loadTopicMetricsExtra = async () => runOnce('topicMetricsExtra', !!topicMetricsExtra, async () => {
     try {
       const res = await fetch('/data/topic_metrics_extra.json');
       if (res.ok) {
@@ -192,10 +208,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load topic metrics extra", err);
     }
-  };
+  });
 
-  const loadUserPersona = async () => {
-    if (userPersona) return;
+  const loadUserPersona = async () => runOnce('userPersona', !!userPersona, async () => {
     try {
       const res = await fetch('/data/user_persona.json');
       if (res.ok) {
@@ -205,10 +220,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load user persona", err);
     }
-  };
+  });
 
-  const loadUserMessagingStyle = async () => {
-    if (userMessagingStyle) return;
+  const loadUserMessagingStyle = async () => runOnce('userMessagingStyle', !!userMessagingStyle, async () => {
     try {
       const res = await fetch('/data/user_messaging_style.json');
       if (res.ok) {
@@ -218,10 +232,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load user messaging style", err);
     }
-  };
+  });
 
-  const loadSocialCentrality = async () => {
-    if (socialCentrality) return;
+  const loadSocialCentrality = async () => runOnce('socialCentrality', !!socialCentrality, async () => {
     try {
       const res = await fetch('/data/social_centrality.json');
       if (res.ok) {
@@ -231,10 +244,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load social centrality", err);
     }
-  };
+  });
 
-  const loadTopicLoyalty = async () => {
-    if (topicLoyalty) return;
+  const loadTopicLoyalty = async () => runOnce('topicLoyalty', !!topicLoyalty, async () => {
     try {
       const res = await fetch('/data/topic_loyalty.json');
       if (res.ok) {
@@ -244,10 +256,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load topic loyalty", err);
     }
-  };
+  });
 
-  const loadAchievements = async () => {
-    if (achievements) return;
+  const loadAchievements = async () => runOnce('achievements', !!achievements, async () => {
     try {
       const res = await fetch('/data/achievements.json');
       if (res.ok) {
@@ -257,10 +268,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load achievements", err);
     }
-  };
+  });
 
-  const loadTopicKeywords = async () => {
-    if (topicKeywords) return;
+  const loadTopicKeywords = async () => runOnce('topicKeywords', !!topicKeywords, async () => {
     try {
       const res = await fetch('/data/topic_keywords.json');
       if (res.ok) {
@@ -270,10 +280,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load topic keywords", err);
     }
-  };
+  });
 
-  const loadMediaStats = async () => {
-    if (mediaStats) return;
+  const loadMediaStats = async () => runOnce('mediaStats', !!mediaStats, async () => {
     try {
       const res = await fetch('/data/media_stats.json');
       if (res.ok) {
@@ -283,10 +292,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load media stats", err);
     }
-  };
+  });
 
-  const loadMonthlyWordcloud = async () => {
-    if (monthlyWordcloud) return;
+  const loadMonthlyWordcloud = async () => runOnce('monthlyWordcloud', !!monthlyWordcloud, async () => {
     try {
       const res = await fetch('/data/wordcloud_monthly.json');
       if (res.ok) {
@@ -296,10 +304,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load monthly wordcloud", err);
     }
-  };
+  });
 
-  const loadUserWordcloudYearly = async () => {
-    if (userWordcloudYearly) return;
+  const loadUserWordcloudYearly = async () => runOnce('userWordcloudYearly', !!userWordcloudYearly, async () => {
     try {
       const res = await fetch('/data/wordcloud_user_yearly.json');
       if (res.ok) {
@@ -309,10 +316,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error("Failed to load yearly user wordcloud", err);
     }
-  };
+  });
 
-  const loadUserActivityMetrics = async () => {
-    if (userActivityMetrics) return;
+  const loadUserActivityMetrics = async () => runOnce('userActivityMetrics', !!userActivityMetrics, async () => {
     try {
       const res = await fetch('/data/user_activity_metrics.json');
       if (res.ok) {
@@ -322,10 +328,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error('Failed to load user activity metrics', err);
     }
-  };
+  });
 
-  const loadUserCheckInStreakDays = async () => {
-    if (userCheckInStreakDays) return;
+  const loadUserCheckInStreakDays = async () => runOnce('userCheckInStreakDays', !!userCheckInStreakDays, async () => {
     try {
       // Prefer precomputed streaks (fast, consistent with other pipeline outputs)
       const precomputed = await fetch('/data/user_checkin_streak_days.json');
@@ -381,10 +386,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error('Failed to compute user check-in streaks', err);
     }
-  };
+  });
 
-  const loadHallOfFame = async () => {
-    if (hallOfFame) return;
+  const loadHallOfFame = async () => runOnce('hallOfFame', !!hallOfFame, async () => {
     try {
       const res = await fetch('/data/hall_of_fame.json');
       if (res.ok) {
@@ -394,7 +398,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error('Failed to load hall_of_fame', err);
     }
-  };
+  });
 
   return (
     <DataContext.Provider value={{

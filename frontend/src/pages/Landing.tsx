@@ -73,8 +73,32 @@ const Landing: React.FC = () => {
 
   // Compute Hall of Fame winners
   const hallOfFame = useMemo(() => {
+    const hallOfFameKeys = [
+      'withdrawNinja',
+      'fastestResponder',
+      'mostInfluential',
+      'nightOwlKing',
+      'conversationArchitect',
+      'networkHub',
+      'emojiArtist',
+      'inquisitor',
+      'novelist',
+      'repeatParrot',
+      'attendanceKing',
+      'checkInKing',
+      'featuredMessageKing',
+      'rednoteScholar',
+    ];
+    const hasHallOfFameFile = !!hallOfFameFromFile;
+    const fileHasAllKeys = hasHallOfFameFile
+      && hallOfFameKeys.every((key) => Object.prototype.hasOwnProperty.call(hallOfFameFromFile, key));
+
+    if (fileHasAllKeys) {
+      return hallOfFameFromFile;
+    }
+
     if (!userMessagingStyle || !socialCentrality || !userPersona || !users) {
-      return null;
+      return hallOfFameFromFile ?? null;
     }
 
     const EPS = 1e-12;
@@ -181,6 +205,7 @@ const Landing: React.FC = () => {
     })();
 
     const out = {
+      withdrawNinja: null,
       fastestResponder: fastestResponder
         ? fastestResponder.winners.map((w) => fmtUser(w.user_id, `${(w.median_reply_latency_seconds! / 60).toFixed(1)}分钟`))
         : null,
@@ -224,25 +249,15 @@ const Landing: React.FC = () => {
         ? featuredMessageKing.winners.map((w) => fmtUser(w.user_id, `${w.featured_message_count}条`))
         : null,
       repeatParrot,
+      rednoteScholar: null,
     } as any;
 
-    // Merge 闪撤忍者 from backend hall_of_fame.json if available
-    if (hallOfFameFromFile && hallOfFameFromFile.withdrawNinja) {
-      out.withdrawNinja = hallOfFameFromFile.withdrawNinja;
-    } else {
-      out.withdrawNinja = null;
-    }
-
-    // Merge 复读狂魔 from backend hall_of_fame.json if available
-    if (hallOfFameFromFile && hallOfFameFromFile.repeatParrot) {
-      out.repeatParrot = hallOfFameFromFile.repeatParrot;
-    }
-
-    // Merge 红学家 from backend hall_of_fame.json if available
-    if (hallOfFameFromFile && hallOfFameFromFile.rednoteScholar) {
-      out.rednoteScholar = hallOfFameFromFile.rednoteScholar;
-    } else {
-      out.rednoteScholar = null;
+    if (hallOfFameFromFile) {
+      hallOfFameKeys.forEach((key) => {
+        if (Object.prototype.hasOwnProperty.call(hallOfFameFromFile, key)) {
+          out[key] = hallOfFameFromFile[key];
+        }
+      });
     }
 
     return out;

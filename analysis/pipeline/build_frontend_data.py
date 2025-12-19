@@ -7,6 +7,7 @@ Build frontend-ready JSON files from enriched data.
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -520,8 +521,190 @@ def main():
     # Write media statistics
     write_json(f"{args.out}/media_stats.json", media_stats)
 
-    # --- Add 闪撤忍者 award to HallOfFame (computed from withdrawn_after) ---
-    # Compute average withdraw speed per user (require at least 3 withdraws)
+    # --- Precompute Hall of Fame awards (most frontend cost first) ---
+    def _nickname(uid: int) -> str:
+        return users.get(str(uid), {}).get("nickname") or str(uid)
+
+    def _fmt_user(uid: int, value: str) -> Dict[str, Any]:
+        return {"userId": uid, "nickname": _nickname(uid), "value": value}
+
+    def _finalize_winners(winners: List[Dict[str, Any]]) -> Any:
+        if not winners:
+            return None
+        if len(winners) == 1:
+            return winners[0]
+        return winners
+
+    def _nearly_equal(a: float, b: float, eps: float = 1e-12) -> bool:
+        return abs(a - b) <= eps
+
+    def _top_ties(
+        items: List[Dict[str, Any]],
+        score_fn,
+        direction: str,
+        is_tie=None,
+    ):
+        scored = []
+        for item in items:
+            s = score_fn(item)
+            if isinstance(s, (int, float)) and math.isfinite(s):
+                scored.append((item, float(s)))
+        if not scored:
+            return None
+        scored.sort(key=lambda x: x[1], reverse=(direction == "desc"))
+        best = scored[0][1]
+        tie_fn = is_tie or _nearly_equal
+        winners = [item for item, s in scored if tie_fn(s, best)]
+        return best, winners
+
+    user_messaging_items = [{"user_id": uid, **metrics} for uid, metrics in user_messaging_style.items()]
+    social_items = [{"user_id": uid, **metrics} for uid, metrics in social_centrality.items()]
+    persona_items = [{"user_id": uid, **metrics} for uid, metrics in user_persona.items()]
+    activity_items = [{"user_id": uid, **metrics} for uid, metrics in user_activity_metrics.items()]
+
+    # Check-In King - Longest consecutive active streak
+    checkin_winners = []
+    if user_checkin_streak_days:
+        entries = [{"user_id": uid, "streak": streak} for uid, streak in user_checkin_streak_days.items()]
+        if entries:
+            max_streak = max(e["streak"] for e in entries)
+            winners = [e for e in entries if e["streak"] == max_streak]
+            winners.sort(key=lambda e: users.get(str(e["user_id"]), {}).get("message_count", 0), reverse=True)
+            checkin_winners = [_fmt_user(e["user_id"], f"{e['streak']}天") for e in winners]
+
+    # Attendance King - Max active days
+    attendance_winners = []
+    attendance = _top_ties(
+        activity_items,
+        lambda m: m.get("active_days"),
+        "desc",
+        is_tie=lambda a, b: a == b,
+    )
+    if attendance:
+        _, winners = attendance
+        winners.sort(key=lambda e: users.get(str(e["user_id"]), {}).get("message_count", 0), reverse=True)
+        attendance_winners = [_fmt_user(w["user_id"], f"{w.get('active_days', 0)}天") for w in winners]
+
+    # Fastest Responder (lowest median reply latency)
+    fastest_responder_winners = []
+    fastest = _top_ties(
+        user_messaging_items,
+        lambda s: s.get("median_reply_latency_seconds"),
+        "asc",
+    )
+    if fastest:
+        _, winners = fastest
+        fastest_responder_winners = [
+            _fmt_user(w["user_id"], f"{(w.get('median_reply_latency_seconds', 0) / 60):.1f}分钟")
+            for w in winners
+        ]
+
+    # Most Influential (PageRank)
+    most_influential_winners = []
+    most_influential = _top_ties(social_items, lambda s: s.get("pagerank"), "desc")
+    if most_influential:
+        _, winners = most_influential
+        most_influential_winners = [
+            _fmt_user(w["user_id"], f"{w.get('pagerank', 0):.2f}")
+            for w in winners
+        ]
+
+    # Night Owl King (latest chronotype hour among night owls)
+    night_owl_winners = []
+    night_owl_candidates = [s for s in user_messaging_items if s.get("chronotype_label") == "Night Owl"]
+    night_owl = _top_ties(night_owl_candidates, lambda s: s.get("chronotype_hour"), "desc")
+    if night_owl:
+        _, winners = night_owl
+        for w in winners:
+            hour = w.get("chronotype_hour", 0)
+            hour_int = int(math.floor(hour))
+            minutes = int(round((hour % 1) * 60))
+            night_owl_winners.append(_fmt_user(w["user_id"], f"{hour_int}:{minutes:02d}"))
+
+    # Conversation Architect (most firestarter topics)
+    conversation_architect_winners = []
+    conversation_architect = _top_ties(
+        persona_items,
+        lambda p: p.get("firestarter_topics_count"),
+        "desc",
+        is_tie=lambda a, b: a == b,
+    )
+    if conversation_architect:
+        _, winners = conversation_architect
+        conversation_architect_winners = [
+            _fmt_user(w["user_id"], f"{w.get('firestarter_topics_count', 0)}个话题")
+            for w in winners
+        ]
+
+    # Network Hub (highest degree)
+    network_hub_winners = []
+    network_hub = _top_ties(
+        social_items,
+        lambda s: s.get("degree"),
+        "desc",
+        is_tie=lambda a, b: a == b,
+    )
+    if network_hub:
+        _, winners = network_hub
+        network_hub_winners = [_fmt_user(w["user_id"], f"{w.get('degree', 0)}个连接") for w in winners]
+
+    # Emoji Artist (highest emoji count)
+    emoji_artist_winners = []
+    emoji_artist = _top_ties(
+        user_messaging_items,
+        lambda s: s.get("emoji_count"),
+        "desc",
+        is_tie=lambda a, b: a == b,
+    )
+    if emoji_artist:
+        _, winners = emoji_artist
+        emoji_artist_winners = [_fmt_user(w["user_id"], f"{w.get('emoji_count', 0)}个表情") for w in winners]
+
+    # The Inquisitor (highest question rate)
+    inquisitor_winners = []
+    inquisitor = _top_ties(user_messaging_items, lambda s: s.get("question_rate"), "desc")
+    if inquisitor:
+        _, winners = inquisitor
+        inquisitor_winners = [_fmt_user(w["user_id"], f"{w.get('question_rate', 0):.1f}% 提问率") for w in winners]
+
+    # The Novelist (highest avg message length)
+    novelist_winners = []
+    novelist = _top_ties(user_messaging_items, lambda s: s.get("avg_message_length_words"), "desc")
+    if novelist:
+        _, winners = novelist
+        novelist_winners = [_fmt_user(w["user_id"], f"平均 {w.get('avg_message_length_words', 0):.1f} 字") for w in winners]
+
+    # Featured Message King (most featured messages)
+    featured_message_winners = []
+    featured_entries = []
+    for uid_str, user in users.items():
+        count = user.get("featured_message_count", 0) or 0
+        if count > 0:
+            featured_entries.append({"user_id": int(uid_str), "featured_message_count": count})
+    if featured_entries:
+        max_featured = max(e["featured_message_count"] for e in featured_entries)
+        winners = [e for e in featured_entries if e["featured_message_count"] == max_featured]
+        featured_message_winners = [_fmt_user(e["user_id"], f"{e['featured_message_count']}条") for e in winners]
+
+    # Repeat Parrot (most repeats within 15 minutes)
+    repeat_winners = []
+    if user_stats:
+        repeat_counts = {uid: stats.get("repeat_count", 0) for uid, stats in user_stats.items()}
+        if repeat_counts:
+            max_repeat = max(repeat_counts.values())
+            if max_repeat > 0:
+                winners = [
+                    {"user_id": uid, "repeat_count": count}
+                    for uid, count in repeat_counts.items()
+                    if count == max_repeat
+                ]
+                winners.sort(key=lambda e: users.get(str(e["user_id"]), {}).get("message_count", 0), reverse=True)
+                repeat_winners = [
+                    _fmt_user(e["user_id"], f"{int(e['repeat_count'])}次复读")
+                    for e in winners
+                ]
+
+    # Withdraw Ninja (fastest average withdraw)
     from collections import defaultdict
     withdraw_times = defaultdict(list)
     for m in messages:
@@ -541,58 +724,44 @@ def main():
     withdraw_winners = []
     if user_avg:
         min_avg = min(user_avg.values())
-        # Ties allowed within small epsilon
         EPS = 1e-9
         winner_ids = [uid for uid, avg in user_avg.items() if abs(avg - min_avg) <= EPS]
         for uid in sorted(winner_ids):
-            nickname = users.get(str(uid), {}).get("nickname") or str(uid)
-            value = f"{min_avg:.1f}秒"
-            withdraw_winners.append({"userId": uid, "nickname": nickname, "value": value})
+            withdraw_winners.append(_fmt_user(uid, f"{min_avg:.1f}秒"))
 
-    # --- Add 复读狂魔 award (most repeats within 15 minutes) ---
-    repeat_winners = []
-    if user_stats:
-        repeat_counts = {uid: stats.get("repeat_count", 0) for uid, stats in user_stats.items()}
-        if repeat_counts:
-            max_repeat = max(repeat_counts.values())
-            if max_repeat > 0:
-                for uid, count in repeat_counts.items():
-                    if count == max_repeat:
-                        nickname = users.get(str(uid), {}).get("nickname") or str(uid)
-                        repeat_winners.append({
-                            "userId": uid,
-                            "nickname": nickname,
-                            "value": f"{int(count)}次复读",
-                        })
-
-    # --- Add 红学家 award (most Xiaohongshu shares) ---
+    # Rednote Scholar (most Xiaohongshu shares)
     xiaohongshu_winners = []
-    if media_stats and 'by_user' in media_stats:
-        # Get Xiaohongshu share counts for all users
+    if media_stats and "by_user" in media_stats:
         xhs_counts = {}
-        for uid_str, user_media in media_stats['by_user'].items():
+        for uid_str, user_media in media_stats["by_user"].items():
             uid = int(uid_str)
-            share_data = user_media.get('share', {})
-            platform_counts = share_data.get('platform_counts', {})
-            xhs_count = platform_counts.get('xiaohongshu', 0)
+            share_data = user_media.get("share", {})
+            platform_counts = share_data.get("platform_counts", {})
+            xhs_count = platform_counts.get("xiaohongshu", 0)
             if xhs_count > 0:
                 xhs_counts[uid] = xhs_count
-        
+
         if xhs_counts:
             max_xhs = max(xhs_counts.values())
             winner_ids = [uid for uid, count in xhs_counts.items() if count == max_xhs]
             for uid in sorted(winner_ids):
-                nickname = users.get(str(uid), {}).get("nickname") or str(uid)
-                xiaohongshu_winners.append({
-                    "userId": uid,
-                    "nickname": nickname,
-                    "value": f"{max_xhs}次小红书分享",
-                })
+                xiaohongshu_winners.append(_fmt_user(uid, f"{max_xhs}次小红书分享"))
 
     hall_of_fame = {
-        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None)),
-        "repeatParrot": (repeat_winners[0] if len(repeat_winners) == 1 else (repeat_winners if repeat_winners else None)),
-        "rednoteScholar": (xiaohongshu_winners[0] if len(xiaohongshu_winners) == 1 else (xiaohongshu_winners if xiaohongshu_winners else None)),
+        "withdrawNinja": _finalize_winners(withdraw_winners),
+        "fastestResponder": _finalize_winners(fastest_responder_winners),
+        "mostInfluential": _finalize_winners(most_influential_winners),
+        "nightOwlKing": _finalize_winners(night_owl_winners),
+        "conversationArchitect": _finalize_winners(conversation_architect_winners),
+        "networkHub": _finalize_winners(network_hub_winners),
+        "emojiArtist": _finalize_winners(emoji_artist_winners),
+        "inquisitor": _finalize_winners(inquisitor_winners),
+        "novelist": _finalize_winners(novelist_winners),
+        "repeatParrot": _finalize_winners(repeat_winners),
+        "attendanceKing": _finalize_winners(attendance_winners),
+        "checkInKing": _finalize_winners(checkin_winners),
+        "featuredMessageKing": _finalize_winners(featured_message_winners),
+        "rednoteScholar": _finalize_winners(xiaohongshu_winners),
     }
     write_json(f"{args.out}/hall_of_fame.json", hall_of_fame)
 

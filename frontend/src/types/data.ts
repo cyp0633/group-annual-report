@@ -191,6 +191,14 @@ export interface UserActivityMetricsMap {
   [key: string]: UserActivityMetric;
 }
 
+export interface UserAnnualSummary {
+  summary_markdown: string;
+  one_liner: string;
+  keywords: string[];
+}
+
+export type UserAnnualSummaryMap = Record<string, UserAnnualSummary>;
+
 export interface MediaStats {
   global: {
     voice_total: number;

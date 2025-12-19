@@ -32,6 +32,7 @@ from analysis.pipeline.build_frontend_data import (
     sanitize_enriched_messages_file,
 )
 from analysis.pipeline.enrich_messages import enrich_messages, enrich_messages_with_data
+from analysis.pipeline.user_summaries import run_user_summaries
 from analysis.pipeline.io import (
     ensure_dir,
     load_messages,
@@ -79,6 +80,7 @@ REQUIRED_FILES = [
     "wordcloud_user_yearly.json",
     "galaxy_segments.json",
     "hall_of_fame.json",
+    "user_annual_summaries.json",
 ]
 
 
@@ -522,6 +524,10 @@ def main() -> None:
         galaxy_top_segments=args.galaxy_top_segments,
         pre_enriched=enriched_messages,
     )
+
+    print("[2] Generating user annual summaries...")
+    run_user_summaries(str(out_dir), api_key=args.chat_api_key)
+
     print(f"[done] Frontend assets written to {out_dir}")
 
     copied = copy_outputs(out_dir, front_data_dir, REQUIRED_FILES)

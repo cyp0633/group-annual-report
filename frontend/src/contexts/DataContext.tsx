@@ -15,7 +15,8 @@ import type {
   MediaStats,
   UserActivityMetricsMap,
   MonthlyWordCloudMap,
-  YearlyUserWordCloudMap
+  YearlyUserWordCloudMap,
+  UserAnnualSummaryMap
 } from '../types/data';
 
 interface DataContextType {
@@ -37,6 +38,7 @@ interface DataContextType {
   userWordcloudYearly: YearlyUserWordCloudMap | null;
   userActivityMetrics: UserActivityMetricsMap | null;
   userCheckInStreakDays: Record<string, number> | null;
+  userAnnualSummaries: UserAnnualSummaryMap | null;
   hallOfFame: any | null;
   isLoading: boolean;
   error: string | null;
@@ -54,6 +56,7 @@ interface DataContextType {
   loadUserWordcloudYearly: () => Promise<void>;
   loadUserActivityMetrics: () => Promise<void>;
   loadUserCheckInStreakDays: () => Promise<void>;
+  loadUserAnnualSummaries: () => Promise<void>;
   loadHallOfFame: () => Promise<void>;
 }
 
@@ -78,6 +81,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userWordcloudYearly, setUserWordcloudYearly] = useState<YearlyUserWordCloudMap | null>(null);
   const [userActivityMetrics, setUserActivityMetrics] = useState<UserActivityMetricsMap | null>(null);
   const [userCheckInStreakDays, setUserCheckInStreakDays] = useState<Record<string, number> | null>(null);
+  const [userAnnualSummaries, setUserAnnualSummaries] = useState<UserAnnualSummaryMap | null>(null);
   const [hallOfFame, setHallOfFame] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -388,6 +392,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
+  const loadUserAnnualSummaries = async () => runOnce('userAnnualSummaries', !!userAnnualSummaries, async () => {
+    try {
+      const res = await fetch('/data/user_annual_summaries.json');
+      if (res.ok) {
+        const data = await res.json();
+        setUserAnnualSummaries(data);
+      }
+    } catch (err) {
+      console.error("Failed to load user annual summaries", err);
+    }
+  });
+
   const loadHallOfFame = async () => runOnce('hallOfFame', !!hallOfFame, async () => {
     try {
       const res = await fetch('/data/hall_of_fame.json');
@@ -420,6 +436,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userWordcloudYearly,
       userActivityMetrics,
       userCheckInStreakDays,
+      userAnnualSummaries,
       hallOfFame,
       isLoading,
       error,
@@ -437,6 +454,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadUserWordcloudYearly,
       loadUserActivityMetrics,
       loadUserCheckInStreakDays,
+      loadUserAnnualSummaries,
       loadHallOfFame,
     }}>
       {children}

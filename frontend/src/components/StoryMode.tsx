@@ -46,6 +46,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     userWordcloudYearly,
     userActivityMetrics,
     userCheckInStreakDays,
+    userAnnualSummaries,
     loadUserPersona,
     loadUserMessagingStyle,
     loadSocialCentrality,
@@ -53,6 +54,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     loadUserWordcloudYearly,
     loadUserActivityMetrics,
     loadUserCheckInStreakDays,
+    loadUserAnnualSummaries,
   } = useData();
 
   useEffect(() => {
@@ -63,6 +65,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     loadUserWordcloudYearly();
     loadUserActivityMetrics();
     loadUserCheckInStreakDays();
+    loadUserAnnualSummaries();
   }, []);
 
   const persona = userPersona?.[user.user_id];
@@ -72,6 +75,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
   const wordcloud = userWordcloudYearly?.[String(user.user_id)] || null;
   const activityMetric = userActivityMetrics?.[String(user.user_id)] || null;
   const longestStreakDays = userCheckInStreakDays?.[String(user.user_id)] ?? null;
+  const annualSummary = userAnnualSummaries?.[String(user.user_id)] || null;
 
   // --- Derived Stats ---
   const stats = useMemo(() => {
@@ -714,38 +718,49 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
               <div className="absolute -top-10 -right-10 w-32 h-32 bg-cyan-500/20 rounded-full blur-2xl"></div>
               <div className="absolute -bottom-10 -left-10 w-32 h-32 bg-purple-500/20 rounded-full blur-2xl"></div>
 
-              <div className="relative z-10">
-                <div className="flex items-center gap-4 mb-6">
-                   <div className="w-16 h-16 rounded-full bg-gray-700 flex items-center justify-center text-2xl font-bold">
-                      {user.nickname ? user.nickname[0] : '?'}
-                   </div>
-                   <div className="text-left">
-                      <div className="text-xl font-bold">{user.nickname}</div>
-                      <div className="text-xs text-gray-400">QQ Group 2025 Report</div>
-                   </div>
+              <div className="relative z-10 space-y-4 text-left">
+                <div className="flex items-center gap-4">
+                  <div className="w-16 h-16 rounded-full bg-gray-700 flex items-center justify-center text-2xl font-bold">
+                    {user.nickname ? user.nickname[0] : '?'}
+                  </div>
+                  <div className="text-left">
+                    <div className="text-xl font-bold">{user.nickname}</div>
+                    <div className="text-xs text-gray-400">QQ Group 2025 Report</div>
+                  </div>
                 </div>
 
-
-
-                <div className="grid grid-cols-2 gap-4 mb-6 text-left">
-                   <div className="bg-white/5 p-3 rounded-lg">
-                      <div className="text-2xl font-bold text-cyan-400">{user.message_count}</div>
-                      <div className="text-[10px] text-gray-500">MESSAGES</div>
-                   </div>
-                   <div className="bg-white/5 p-3 rounded-lg">
-                      <div className="text-2xl font-bold text-purple-400">{user.topic_participation_count}</div>
-                      <div className="text-[10px] text-gray-500">TOPICS</div>
-                   </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="bg-white/5 p-3 rounded-lg">
+                    <div className="text-2xl font-bold text-cyan-400">{user.message_count}</div>
+                    <div className="text-[10px] text-gray-500">MESSAGES</div>
+                  </div>
+                  <div className="bg-white/5 p-3 rounded-lg">
+                    <div className="text-2xl font-bold text-purple-400">{user.topic_participation_count}</div>
+                    <div className="text-[10px] text-gray-500">TOPICS</div>
+                  </div>
                 </div>
 
-
-                
-                <div className="mt-6 flex justify-center">
-                   {/* QR Code Placeholder */}
-                   <div className="w-12 h-12 bg-white p-1 rounded">
-                      <div className="w-full h-full bg-black"></div>
-                   </div>
-                </div>
+                {annualSummary ? (
+                  <div className="space-y-3">
+                    <div className="text-sm text-gray-300 whitespace-pre-wrap leading-relaxed">
+                      {annualSummary.summary_markdown}
+                    </div>
+                    <div className="text-amber-300 text-sm font-semibold">
+                      {annualSummary.one_liner || '这一年，有点意思。'}
+                    </div>
+                    {annualSummary.keywords?.length > 0 && (
+                      <div className="flex flex-wrap gap-2 text-xs text-gray-400">
+                        {annualSummary.keywords.map(k => (
+                          <span key={k} className="px-2 py-1 rounded-full bg-white/5 border border-white/10">#{k}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-sm text-gray-500">
+                    年度总结生成中，稍后再来看看。
+                  </div>
+                )}
               </div>
            </motion.div>
 

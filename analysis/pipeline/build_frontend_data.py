@@ -120,31 +120,100 @@ def build_meta(
 
 def build_timeline(
     enriched_topics: Dict[int, Dict[str, Any]],
+    segments: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Build timeline.json: topics sorted by start_ts."""
+    """
+    Build timeline.json: topics grouped by monthly activity.
+    
+    Instead of using only the topic's start_ts, we group segments by month
+    and create timeline entries for each month where the topic has significant activity.
+    This prevents all topics from clustering in their start month (often January).
+    
+    Strategy:
+    - Group each topic's segments by month
+    - For each month, check if activity meets threshold (relative to topic size)
+    - Use the timestamp of the largest segment in that month as the display date
+    - This spreads topics across the timeline based on actual discussion distribution
+    """
     timeline = []
+    
+    # Build mapping: topic_id -> list of segments
+    topic_segments: Dict[int, List[Dict[str, Any]]] = {}
+    for seg in segments:
+        tid = seg.get("topic_id", -1)
+        if tid != -1:
+            topic_segments.setdefault(tid, []).append(seg)
+    
     for topic_id, topic in enriched_topics.items():
-        message_count = topic.get("messages", topic.get("message_count", 0))
+        total_messages = topic.get("messages", topic.get("message_count", 0))
         participant_count = topic.get("participants_count", topic.get("participant_count", 0))
-        sanitized = {
-            "topic_id": topic_id,
-            "title": topic.get("title", ""),
-            "summary": topic.get("summary", ""),
-            "start_ts": topic.get("start_ts"),
-            "end_ts": topic.get("end_ts"),
-            "messages": message_count,
-            "message_count": message_count,
-            "participants_count": participant_count,
-            "participant_count": participant_count,
-            "participants": topic.get("participants", []),
-            "category": topic.get("category"),
-            "intensity": topic.get("intensity"),
-            # Keep a lightweight segment count for reference without previews
-            "segments": topic.get("segments"),
-        }
-        timeline.append(sanitized)
-
-    # Sort by start_ts
+        
+        # Get segments for this topic
+        segs = topic_segments.get(topic_id, [])
+        if not segs:
+            # Fallback: no segments, use original logic (single entry by start_ts)
+            timeline.append({
+                "topic_id": topic_id,
+                "title": topic.get("title", ""),
+                "summary": topic.get("summary", ""),
+                "start_ts": topic.get("start_ts"),
+                "end_ts": topic.get("end_ts"),
+                "messages": total_messages,
+                "message_count": total_messages,
+                "participants_count": participant_count,
+                "participant_count": participant_count,
+                "participants": topic.get("participants", []),
+                "category": topic.get("category"),
+                "intensity": topic.get("intensity"),
+                "segments": topic.get("segments"),
+            })
+            continue
+        
+        # Group segments by month
+        monthly_groups: Dict[str, List[Dict[str, Any]]] = {}
+        for seg in segs:
+            start_ts = parse_ts(seg.get("start_ts", ""))
+            month_key = start_ts.strftime("%Y-%m")  # e.g., "2025-01"
+            monthly_groups.setdefault(month_key, []).append(seg)
+        
+        # For each month with sufficient activity, create a timeline entry
+        for month_key, month_segs in monthly_groups.items():
+            # Calculate monthly activity
+            monthly_messages = sum(s.get("message_count", 0) for s in month_segs)
+            
+            # Criteria: relative threshold to avoid penalizing smaller topics
+            # Use 15% of topic's total messages OR at least 5 messages, whichever is smaller
+            # This ensures small topics (e.g., 20 messages) can appear with just 3-5 messages
+            # while large topics need more substantial monthly activity
+            min_threshold = min(max(5, int(total_messages * 0.15)), 30)
+            
+            if monthly_messages >= min_threshold:
+                # Find the largest segment in this month (by message_count)
+                largest_seg = max(month_segs, key=lambda s: s.get("message_count", 0))
+                
+                # Use the start_ts of the largest segment as the display timestamp
+                # This places the topic on the date of its most active discussion in that month
+                display_ts = largest_seg.get("start_ts")
+                
+                timeline.append({
+                    "topic_id": topic_id,
+                    "title": topic.get("title", ""),
+                    "summary": topic.get("summary", ""),
+                    "start_ts": display_ts,  # Date of largest segment in this month
+                    "end_ts": topic.get("end_ts"),  # Keep original end_ts for reference
+                    "messages": monthly_messages,  # Monthly message count
+                    "message_count": monthly_messages,
+                    "participants_count": participant_count,
+                    "participant_count": participant_count,
+                    "participants": topic.get("participants", []),
+                    "category": topic.get("category"),
+                    "intensity": topic.get("intensity"),
+                    "segments": len(month_segs),  # Segment count for this month
+                    "month_key": month_key,  # For debugging/reference
+                    "total_topic_messages": total_messages,  # Keep track of full topic size
+                })
+    
+    # Sort by display timestamp
     timeline.sort(key=lambda t: parse_ts(t.get("start_ts", "")))
     return timeline
 
@@ -387,7 +456,7 @@ def main():
     meta["has_global_stats"] = True
     write_json(f"{args.out}/meta.json", meta)
 
-    timeline = build_timeline(enriched_topics)
+    timeline = build_timeline(enriched_topics, segments)
     write_json(f"{args.out}/timeline.json", timeline)
 
     users = build_users(user_stats)

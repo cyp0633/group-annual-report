@@ -321,13 +321,12 @@ const Landing: React.FC = () => {
             <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap">
               我的报告
             </Link>
-            <button 
-              onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'k', metaKey: true}))}
-              className="px-4 py-4 border border-white/20 text-gray-400 rounded-full hover:text-white hover:bg-white/10 transition-colors backdrop-blur-sm"
-              title="搜索 (Cmd+K)"
+            <Link 
+              to="/graph"
+              className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap"
             >
-              🔍
-            </button>
+              关系网
+            </Link>
           </div>
         </div>
         

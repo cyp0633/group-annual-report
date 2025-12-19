@@ -292,15 +292,34 @@ def build_social_graph(
             "edges": [{"source": user_id, "target": user_id, "weight": count}]
         }
     """
+    def _sort_key(msg: Dict[str, Any]):
+        """Ensure we traverse messages chronologically so the latest nickname wins."""
+        try:
+            ts = parse_ts(msg.get("timestamp", ""))
+        except Exception:
+            ts = datetime.min
+        try:
+            seq = int(msg.get("seq") or 0)
+        except Exception:
+            seq = 0
+        return (ts, seq)
+
     # Build user info
     user_info: Dict[int, Dict[str, Any]] = {}
-    for msg in enriched_messages:
+    for msg in sorted(enriched_messages, key=_sort_key):
         user_id = msg.get("sender_qq")
-        if user_id and user_id not in user_info:
+        if not user_id:
+            continue
+
+        nickname = str(msg.get("sender_nickname") or "").strip()
+        if user_id not in user_info:
             user_info[user_id] = {
                 "id": user_id,
-                "name": msg.get("sender_nickname", f"User_{user_id}"),
+                "name": nickname or f"User_{user_id}",
             }
+        elif nickname:
+            # Always prefer the latest non-empty nickname
+            user_info[user_id]["name"] = nickname
 
     # Build edges: A -> B means A replies/quotes B
     edges: Dict[Tuple[int, int], int] = defaultdict(int)

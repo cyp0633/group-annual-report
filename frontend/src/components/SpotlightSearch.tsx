@@ -80,7 +80,7 @@ const SpotlightSearch: React.FC = () => {
 
   return (
     <Transition show={isOpen} as={React.Fragment}>
-      <Dialog as="div" className="relative z-[200]" onClose={() => setIsOpen(false)}>
+      <Dialog as="div" className="relative z-200" onClose={() => setIsOpen(false)}>
         <TransitionChild
           as={React.Fragment}
           enter="ease-out duration-300"

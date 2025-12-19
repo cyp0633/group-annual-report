@@ -359,9 +359,34 @@ def build_frontend_assets(
                             "value": f"{int(count)}次复读",
                         })
 
+    # --- Add 红学家 award (most Xiaohongshu shares) ---
+    xiaohongshu_winners = []
+    if media_stats and 'by_user' in media_stats:
+        # Get Xiaohongshu share counts for all users
+        xhs_counts = {}
+        for uid_str, user_media in media_stats['by_user'].items():
+            uid = int(uid_str)
+            share_data = user_media.get('share', {})
+            platform_counts = share_data.get('platform_counts', {})
+            xhs_count = platform_counts.get('xiaohongshu', 0)
+            if xhs_count > 0:
+                xhs_counts[uid] = xhs_count
+        
+        if xhs_counts:
+            max_xhs = max(xhs_counts.values())
+            winner_ids = [uid for uid, count in xhs_counts.items() if count == max_xhs]
+            for uid in sorted(winner_ids):
+                nickname = user_stats.get(uid, {}).get("nickname") or str(uid)
+                xiaohongshu_winners.append({
+                    "userId": uid,
+                    "nickname": nickname,
+                    "value": f"{max_xhs}次分享",
+                })
+
     hall_of_fame = {
         "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None)),
         "repeatParrot": (repeat_winners[0] if len(repeat_winners) == 1 else (repeat_winners if repeat_winners else None)),
+        "rednoteScholar": (xiaohongshu_winners[0] if len(xiaohongshu_winners) == 1 else (xiaohongshu_winners if xiaohongshu_winners else None)),
     }
     hof_path = out_dir / "hall_of_fame.json"
     write_json(str(hof_path), hall_of_fame)

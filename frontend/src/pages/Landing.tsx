@@ -31,8 +31,8 @@ const AnimatedNumber = ({ value }: { value: number }) => {
 };
 
 const Landing: React.FC = () => {
-  const { 
-    meta, 
+  const {
+    meta,
     galaxySegments,
     users,
     isLoading,
@@ -141,14 +141,14 @@ const Landing: React.FC = () => {
     // Check-In King - Longest consecutive active streak
     const checkInWinners = userCheckInStreakDays
       ? (() => {
-          const entries = Object.entries(userCheckInStreakDays).map(([uid, streakDays]) => ({ uid, streakDays }));
-          if (entries.length === 0) return null;
-          const maxStreak = Math.max(...entries.map((e) => e.streakDays));
-          return entries
-            .filter((e) => e.streakDays === maxStreak)
-            // Stable display: higher message_count first
-            .sort((a, b) => (users[b.uid]?.message_count ?? 0) - (users[a.uid]?.message_count ?? 0));
-        })()
+        const entries = Object.entries(userCheckInStreakDays).map(([uid, streakDays]) => ({ uid, streakDays }));
+        if (entries.length === 0) return null;
+        const maxStreak = Math.max(...entries.map((e) => e.streakDays));
+        return entries
+          .filter((e) => e.streakDays === maxStreak)
+          // Stable display: higher message_count first
+          .sort((a, b) => (users[b.uid]?.message_count ?? 0) - (users[a.uid]?.message_count ?? 0));
+      })()
       : null;
 
     // Featured Message King - Most featured messages
@@ -189,11 +189,11 @@ const Landing: React.FC = () => {
         : null,
       nightOwlKing: nightOwlKing
         ? nightOwlKing.winners.map((w) =>
-            fmtUser(
-              w.user_id,
-              `${Math.floor(w.chronotype_hour)}:${String(Math.round((w.chronotype_hour % 1) * 60)).padStart(2, '0')}`,
-            ),
-          )
+          fmtUser(
+            w.user_id,
+            `${Math.floor(w.chronotype_hour)}:${String(Math.round((w.chronotype_hour % 1) * 60)).padStart(2, '0')}`,
+          ),
+        )
         : null,
       conversationArchitect: conversationArchitect
         ? conversationArchitect.winners.map((w) => fmtUser(w.user_id, `${w.firestarter_topics_count}个话题`))
@@ -212,10 +212,10 @@ const Landing: React.FC = () => {
         : null,
       attendanceKing: attendanceKing
         ? attendanceKing.winners
-            // Stable display: higher message_count first
-            .slice()
-            .sort((a, b) => (users[b.user_id]?.message_count ?? 0) - (users[a.user_id]?.message_count ?? 0))
-            .map((w) => fmtUser(w.user_id, `${w.active_days}天`))
+          // Stable display: higher message_count first
+          .slice()
+          .sort((a, b) => (users[b.user_id]?.message_count ?? 0) - (users[a.user_id]?.message_count ?? 0))
+          .map((w) => fmtUser(w.user_id, `${w.active_days}天`))
         : null,
       checkInKing: checkInWinners
         ? checkInWinners.map((w) => fmtUser(Number(w.uid), `${w.streakDays}天`))
@@ -236,6 +236,13 @@ const Landing: React.FC = () => {
     // Merge 复读狂魔 from backend hall_of_fame.json if available
     if (hallOfFameFromFile && hallOfFameFromFile.repeatParrot) {
       out.repeatParrot = hallOfFameFromFile.repeatParrot;
+    }
+
+    // Merge 红学家 from backend hall_of_fame.json if available
+    if (hallOfFameFromFile && hallOfFameFromFile.rednoteScholar) {
+      out.rednoteScholar = hallOfFameFromFile.rednoteScholar;
+    } else {
+      out.rednoteScholar = null;
     }
 
     return out;
@@ -294,12 +301,12 @@ const Landing: React.FC = () => {
     <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center relative overflow-hidden py-24 md:py-32">
       {/* Background decoration */}
       <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_center,var(--tw-gradient-stops))] from-slate-900 via-black to-black -z-10"></div>
-      
+
       {/* Galaxy Viz Background */}
       <div className="absolute inset-0 opacity-60">
         <TopicGalaxy segments={galaxySegments} />
       </div>
-      
+
       <div className="z-10 text-center max-w-4xl px-4 pointer-events-none"> {/* Disable pointer events to let clicks pass to chart */}
         <h1 className="text-6xl md:text-8xl font-black mb-6 tracking-tighter drop-shadow-2xl">
           <span className="bg-linear-to-r from-cyan-400 via-blue-500 to-purple-600 bg-clip-text text-transparent">
@@ -308,9 +315,9 @@ const Landing: React.FC = () => {
           <br />
           <span className="text-white">年度群聊报告</span>
         </h1>
-        
+
         <p className="text-xl md:text-2xl text-gray-400 mb-12 font-light drop-shadow-md">
-          穿越 <span className="font-mono text-cyan-300 font-bold"><AnimatedNumber value={meta?.total_messages || 0} /></span> 条消息的星河，<br/>
+          穿越 <span className="font-mono text-cyan-300 font-bold"><AnimatedNumber value={meta?.total_messages || 0} /></span> 条消息的星河，<br />
           重温 <span className="font-mono text-purple-300 font-bold"><AnimatedNumber value={meta?.total_topics || 0} /></span> 个难忘瞬间。
         </p>
 
@@ -322,7 +329,7 @@ const Landing: React.FC = () => {
             <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap">
               我的报告
             </Link>
-            <Link 
+            <Link
               to="/graph"
               className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap"
             >
@@ -330,16 +337,16 @@ const Landing: React.FC = () => {
             </Link>
           </div>
         </div>
-        
+
         <div className="mt-8 text-xs text-gray-600 font-mono">
-           Cmd/Ctrl + K 随时搜索
+          Cmd/Ctrl + K 随时搜索
         </div>
 
         {/* Year in Numbers Grid */}
         {yearStats && (
           <div className="mt-16 pointer-events-auto">
             <div className="grid grid-cols-3 gap-4 max-w-2xl mx-auto">
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.5 }}
@@ -349,8 +356,8 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white"><AnimatedNumber value={meta?.total_messages || 0} /></div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">消息总数</div>
               </motion.div>
-              
-              <motion.div 
+
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.6 }}
@@ -360,8 +367,8 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white"><AnimatedNumber value={meta?.total_topics || 0} /></div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">话题数量</div>
               </motion.div>
-              
-              <motion.div 
+
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.7 }}
@@ -372,7 +379,7 @@ const Landing: React.FC = () => {
                 <div className="text-xs text-gray-500 uppercase tracking-wider">活跃成员</div>
               </motion.div>
 
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.75 }}
@@ -382,8 +389,8 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white"><AnimatedNumber value={yearStats.withdrawnMessages || 0} /></div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">撤回消息</div>
               </motion.div>
-              
-              <motion.div 
+
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.8 }}
@@ -393,8 +400,8 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white">{yearStats.peakHour}</div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">最活跃时段</div>
               </motion.div>
-              
-              <motion.div 
+
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.9 }}
@@ -404,8 +411,8 @@ const Landing: React.FC = () => {
                 <div className="text-2xl font-bold text-white">{yearStats.avgWords}</div>
                 <div className="text-xs text-gray-500 uppercase tracking-wider">平均字数</div>
               </motion.div>
-              
-              <motion.div 
+
+              <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 1.0 }}
@@ -474,10 +481,10 @@ const Landing: React.FC = () => {
                   {/* <div className="text-4xl mb-3">🗣️</div> */}
                   <div className="text-2xl font-bold text-emerald-300 mb-2">{item.monthLabel}</div>
                   <div className="text-sm text-emerald-200/70 mb-2">屁话王</div>
-                  <UserAvatar 
-                    userId={item.userId} 
-                    nickname={item.nickname} 
-                    className="w-16 h-16 mb-2 text-2xl" 
+                  <UserAvatar
+                    userId={item.userId}
+                    nickname={item.nickname}
+                    className="w-16 h-16 mb-2 text-2xl"
                   />
                   <div className="text-2xl font-black text-white mb-1">{item.nickname}</div>
                   <div className="text-sm text-gray-400">

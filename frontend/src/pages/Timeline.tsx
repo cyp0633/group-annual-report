@@ -15,6 +15,8 @@ const Timeline: React.FC = () => {
   const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
   const [filteredDate, setFilteredDate] = useState<string | null>(null);
   const monthRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const monthObserver = useRef<IntersectionObserver | null>(null);
+  const [visibleMonths, setVisibleMonths] = useState<Record<string, boolean>>({});
   const topicRefs = useRef<Record<number, HTMLDivElement | null>>({});
   
   const [searchParams, setSearchParams] = useSearchParams();
@@ -24,6 +26,32 @@ const Timeline: React.FC = () => {
     loadGlobalStats();
     loadMonthlyWordcloud();
   }, [loadGlobalStats, loadMonthlyWordcloud]);
+
+  useEffect(() => {
+    monthObserver.current = new IntersectionObserver(
+      entries => {
+        entries.forEach(entry => {
+          const monthKey = entry.target.getAttribute('data-month');
+          if (!monthKey) return;
+          setVisibleMonths(prev => {
+            const nextVisible = entry.isIntersecting;
+            if (prev[monthKey] === nextVisible) return prev;
+            return { ...prev, [monthKey]: nextVisible };
+          });
+        });
+      },
+      { root: null, rootMargin: '800px 0px', threshold: 0.01 }
+    );
+
+    Object.values(monthRefs.current).forEach(el => {
+      if (el) monthObserver.current?.observe(el);
+    });
+
+    return () => {
+      monthObserver.current?.disconnect();
+      monthObserver.current = null;
+    };
+  }, []);
 
   // Handle URL Query Params
   useEffect(() => {
@@ -36,6 +64,7 @@ const Timeline: React.FC = () => {
           const date = new Date(topic.start_ts);
           const monthKey = `${date.getFullYear()}年${date.getMonth() + 1}月`;
           setExpandedMonths(prev => ({ ...prev, [monthKey]: true }));
+          setVisibleMonths(prev => ({ ...prev, [monthKey]: true }));
           
           // Scroll to the topic after a short delay to ensure DOM is ready
           setTimeout(() => {
@@ -90,6 +119,7 @@ const Timeline: React.FC = () => {
   }, [timeline, filteredDate]);
 
   const scrollToMonth = (month: string) => {
+    setVisibleMonths(prev => ({ ...prev, [month]: true }));
     const el = monthRefs.current[month];
     if (el) {
       const y = el.getBoundingClientRect().top + window.scrollY - 100; // Offset for sticky header
@@ -100,6 +130,21 @@ const Timeline: React.FC = () => {
   const toggleMonth = (month: string) => {
     setExpandedMonths(prev => ({ ...prev, [month]: !prev[month] }));
   };
+
+  const setMonthRef = (month: string) => (el: HTMLDivElement | null) => {
+    const previous = monthRefs.current[month];
+    if (previous && monthObserver.current) {
+      monthObserver.current.unobserve(previous);
+    }
+    monthRefs.current[month] = el;
+    if (el && monthObserver.current) {
+      monthObserver.current.observe(el);
+    }
+  };
+
+  useEffect(() => {
+    setVisibleMonths({});
+  }, [filteredDate, timeline.length]);
 
   const isMajorTopic = (t: Topic) => {
     const messageCount = t.messages ?? t.message_count ?? 0;
@@ -196,12 +241,17 @@ const Timeline: React.FC = () => {
             
             const displayTopics = (majorTopics.length > 0) ? majorTopics : topics.slice(0, 3);
             const hiddenCount = topics.length - displayTopics.length;
+            const isMonthVisible = visibleMonths[month];
+            const estimatedHeight = 120
+              + (cloudItems && cloudItems.length > 0 ? 320 : 0)
+              + topics.length * 120;
 
             return (
               <div 
                 key={month} 
                 className="relative" 
-                ref={el => { monthRefs.current[month] = el; }}
+                ref={setMonthRef(month)}
+                data-month={month}
               >
                 {/* Month Header - Sticky and Clickable */}
                 <div className="sticky top-20 z-40 mb-8 pointer-events-none">
@@ -219,67 +269,78 @@ const Timeline: React.FC = () => {
 
                 {/* Items */}
                 <div className="space-y-8 pl-16">
-                  {cloudItems && cloudItems.length > 0 && (
-                    <div className="relative">
-                      <div className="absolute -left-10.25 top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.5)] z-10" />
-                      <div className="border rounded-2xl bg-white/5 border-white/10 p-6 backdrop-blur-sm">
-                        <div className="flex items-center justify-between gap-4 mb-4">
-                          <div className="text-sm font-mono text-purple-300 bg-purple-950/30 px-2 py-1 rounded">
-                            本月词云
+                  {isMonthVisible ? (
+                    <>
+                      {cloudItems && cloudItems.length > 0 && (
+                        <div className="relative">
+                          <div className="absolute -left-10.25 top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.5)] z-10" />
+                          <div className="border rounded-2xl bg-white/5 border-white/10 p-6 backdrop-blur-sm">
+                            <div className="flex items-center justify-between gap-4 mb-4">
+                              <div className="text-sm font-mono text-purple-300 bg-purple-950/30 px-2 py-1 rounded">
+                                本月词云
+                              </div>
+                            </div>
+                            <WordCloudCanvas items={cloudItems} seed={`month:${monthId}`} />
                           </div>
                         </div>
-                        <WordCloudCanvas items={cloudItems} seed={`month:${monthId}`} />
-                      </div>
-                    </div>
-                  )}
-                  {displayTopics.map((topic, idx) => (
-                    <div key={topic.topic_id} ref={el => { topicRefs.current[topic.topic_id] = el; }}>
-                      <TimelineItem 
-                        topic={topic} 
-                        users={users} 
-                        index={idx}
-                        onClick={handleSelectTopic}
-                      />
-                    </div>
-                  ))}
+                      )}
+                      {displayTopics.map((topic, idx) => (
+                        <div key={topic.topic_id} ref={el => { topicRefs.current[topic.topic_id] = el; }}>
+                          <TimelineItem 
+                            topic={topic} 
+                            users={users} 
+                            index={idx}
+                            onClick={handleSelectTopic}
+                          />
+                        </div>
+                      ))}
 
-                  {/* Minor Topics Expansion */}
-                  {hiddenCount > 0 && !isExpanded && (
-                    <button 
-                      onClick={() => toggleMonth(month)}
-                      className="group flex items-center gap-2 text-xs text-gray-500 hover:text-cyan-400 transition-colors bg-black/20 px-4 py-2 rounded-lg border border-white/5 hover:border-cyan-500/20 w-full md:w-auto"
-                    >
-                      <ChevronDown size={14} className="group-hover:animate-bounce" />
-                      展开另外 {hiddenCount} 个次要话题...
-                    </button>
-                  )}
-
-                  {/* Expanded Items */}
-                  {isExpanded && minorTopics.length > 0 && (
-                     <div className="space-y-3 pl-4 border-l border-white/5 animate-in fade-in slide-in-from-top-4 duration-500 mt-4">
-                        <div className="text-[10px] font-mono text-gray-600 mb-2 uppercase tracking-wider">其他话题</div>
-                        {minorTopics.map((topic, idx) => (
-                          <div 
-                            key={topic.topic_id} 
-                            className="opacity-60 hover:opacity-100 transition-opacity"
-                            ref={el => { topicRefs.current[topic.topic_id] = el; }}
-                          >
-                              <TimelineItem 
-                                topic={topic} 
-                                users={users} 
-                                index={idx + 100} 
-                                onClick={handleSelectTopic}
-                                compact={true}
-                              />
-                          </div>
-                        ))}
+                      {/* Minor Topics Expansion */}
+                      {hiddenCount > 0 && !isExpanded && (
                         <button 
                           onClick={() => toggleMonth(month)}
-                          className="text-xs text-gray-600 hover:text-gray-400 py-3 w-full text-left"
+                          className="group flex items-center gap-2 text-xs text-gray-500 hover:text-cyan-400 transition-colors bg-black/20 px-4 py-2 rounded-lg border border-white/5 hover:border-cyan-500/20 w-full md:w-auto"
                         >
-                          收起列表
+                          <ChevronDown size={14} className="group-hover:animate-bounce" />
+                          展开另外 {hiddenCount} 个次要话题...
                         </button>
-                     </div>
+                      )}
+
+                      {/* Expanded Items */}
+                      {isExpanded && minorTopics.length > 0 && (
+                         <div className="space-y-3 pl-4 border-l border-white/5 animate-in fade-in slide-in-from-top-4 duration-500 mt-4">
+                            <div className="text-[10px] font-mono text-gray-600 mb-2 uppercase tracking-wider">其他话题</div>
+                            {minorTopics.map((topic, idx) => (
+                              <div 
+                                key={topic.topic_id} 
+                                className="opacity-60 hover:opacity-100 transition-opacity"
+                                ref={el => { topicRefs.current[topic.topic_id] = el; }}
+                              >
+                                  <TimelineItem 
+                                    topic={topic} 
+                                    users={users} 
+                                    index={idx + 100} 
+                                    onClick={handleSelectTopic}
+                                    compact={true}
+                                  />
+                              </div>
+                            ))}
+                            <button 
+                              onClick={() => toggleMonth(month)}
+                              className="text-xs text-gray-600 hover:text-gray-400 py-3 w-full text-left"
+                            >
+                              收起列表
+                            </button>
+                         </div>
+                      )}
+                    </>
+                  ) : (
+                    <div
+                      className="text-xs text-gray-500 bg-black/20 px-4 py-3 rounded-lg border border-white/5"
+                      style={{ minHeight: `${estimatedHeight}px` }}
+                    >
+                      加载该月内容...
+                    </div>
                   )}
                 </div>
               </div>

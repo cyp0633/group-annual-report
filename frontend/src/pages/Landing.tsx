@@ -51,6 +51,8 @@ const Landing: React.FC = () => {
     loadUserCheckInStreakDays,
     loadAchievements,
     loadMediaStats,
+    hallOfFame: hallOfFameFromFile,
+    loadHallOfFame,
   } = useData();
 
   const [pihuawangMetric, setPihuawangMetric] = useState<'length' | 'messages'>('length');
@@ -65,6 +67,7 @@ const Landing: React.FC = () => {
     loadUserCheckInStreakDays();
     loadAchievements();
     loadMediaStats();
+    loadHallOfFame();
   }, []);
 
   // Compute Hall of Fame winners
@@ -161,7 +164,7 @@ const Landing: React.FC = () => {
       );
     })();
 
-    return {
+    const out = {
       fastestResponder: fastestResponder
         ? fastestResponder.winners.map((w) => fmtUser(w.user_id, `${(w.median_reply_latency_seconds! / 60).toFixed(1)}分钟`))
         : null,
@@ -204,8 +207,17 @@ const Landing: React.FC = () => {
       featuredMessageKing: featuredMessageKing
         ? featuredMessageKing.winners.map((w) => fmtUser(w.user_id, `${w.featured_message_count}条`))
         : null,
-    };
-  }, [userMessagingStyle, socialCentrality, userPersona, users, userActivityMetrics, userCheckInStreakDays]);
+    } as any;
+
+    // Merge 闪撤忍者 from backend hall_of_fame.json if available
+    if (hallOfFameFromFile && hallOfFameFromFile.withdrawNinja) {
+      out.withdrawNinja = hallOfFameFromFile.withdrawNinja;
+    } else {
+      out.withdrawNinja = null;
+    }
+
+    return out;
+  }, [userMessagingStyle, socialCentrality, userPersona, users, userActivityMetrics, userCheckInStreakDays, hallOfFameFromFile]);
 
   // Compute Year in Numbers stats
   const yearStats = useMemo(() => {

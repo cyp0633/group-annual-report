@@ -378,6 +378,7 @@ def main():
         user_stats,
     )
 
+
     print("[5] Building frontend files...")
     ensure_dir(args.out)
 
@@ -444,6 +445,41 @@ def main():
     
     # Write media statistics
     write_json(f"{args.out}/media_stats.json", media_stats)
+
+    # --- Add 闪撤忍者 award to HallOfFame (computed from withdrawn_after) ---
+    # Compute average withdraw speed per user (require at least 3 withdraws)
+    from collections import defaultdict
+    withdraw_times = defaultdict(list)
+    for m in messages:
+        uid = m.get("sender_qq")
+        wa = m.get("withdrawn_after")
+        if uid and wa is not None:
+            try:
+                withdraw_times[int(uid)].append(float(wa))
+            except Exception:
+                continue
+
+    user_avg = {}
+    for uid, times in withdraw_times.items():
+        if len(times) >= 3:
+            user_avg[uid] = sum(times) / len(times)
+
+    withdraw_winners = []
+    if user_avg:
+        min_avg = min(user_avg.values())
+        # Ties allowed within small epsilon
+        EPS = 1e-9
+        winner_ids = [uid for uid, avg in user_avg.items() if abs(avg - min_avg) <= EPS]
+        for uid in sorted(winner_ids):
+            nickname = users.get(str(uid), {}).get("nickname") or str(uid)
+            value = f"{min_avg:.1f}秒"
+            withdraw_winners.append({"userId": uid, "nickname": nickname, "value": value})
+
+    hall_of_fame = {
+        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None))
+    }
+    write_json(f"{args.out}/hall_of_fame.json", hall_of_fame)
+
     # Sanitize enriched_messages.jsonl after all computations are done (remove raw content)
     sanitize_enriched_messages_file(str(args.enriched))
 
@@ -466,6 +502,7 @@ def main():
     print("    - user_activity_metrics.json")
     print("    - user_checkin_streak_days.json")
     print("    - media_stats.json")
+    print("    - hall_of_fame.json")
 
 
 if __name__ == "__main__":

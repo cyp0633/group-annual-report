@@ -78,6 +78,7 @@ REQUIRED_FILES = [
     "wordcloud_monthly.json",
     "wordcloud_user_yearly.json",
     "galaxy_segments.json",
+    "hall_of_fame.json",
 ]
 
 
@@ -311,6 +312,41 @@ def build_frontend_assets(
     media_stats_path = out_dir / "media_stats.json"
     write_json(str(media_stats_path), media_stats)
     written.append(media_stats_path)
+
+    # Write Hall of Fame: 闪撤忍者 (fastest withdraw speed)
+    # Compute average withdraw time per user (require at least 3 withdrawals)
+    from collections import defaultdict
+    withdraw_times = defaultdict(list)
+    for m in messages:
+        uid = m.get("sender_qq")
+        wa = m.get("withdrawn_after")
+        if uid and wa is not None:
+            try:
+                withdraw_times[int(uid)].append(float(wa))
+            except Exception:
+                continue
+
+    user_avg = {}
+    for uid, times in withdraw_times.items():
+        if len(times) >= 3:
+            user_avg[uid] = sum(times) / len(times)
+
+    withdraw_winners = []
+    if user_avg:
+        min_avg = min(user_avg.values())
+        EPS = 1e-9
+        winner_ids = [uid for uid, avg in user_avg.items() if abs(avg - min_avg) <= EPS]
+        for uid in sorted(winner_ids):
+            nickname = user_stats.get(uid, {}).get("nickname") or str(uid)
+            value = f"{min_avg:.1f}秒"
+            withdraw_winners.append({"userId": uid, "nickname": nickname, "value": value})
+
+    hall_of_fame = {
+        "withdrawNinja": (withdraw_winners[0] if len(withdraw_winners) == 1 else (withdraw_winners if withdraw_winners else None))
+    }
+    hof_path = out_dir / "hall_of_fame.json"
+    write_json(str(hof_path), hall_of_fame)
+    written.append(hof_path)
 
     # Sanitize enriched_messages.jsonl after all computations are done (remove raw content)
     sanitize_enriched_messages_file(str(enriched_path))

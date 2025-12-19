@@ -10,6 +10,7 @@ export interface HallOfFameEntry {
 export type HallOfFameWinners = HallOfFameEntry | HallOfFameEntry[] | null;
 
 export interface HallOfFame {
+  withdrawNinja: HallOfFameWinners;
   fastestResponder: HallOfFameWinners;
   mostInfluential: HallOfFameWinners;
   nightOwlKing: HallOfFameWinners;
@@ -44,6 +45,15 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
     valuePrefix?: string;
     delay: number;
   }> = [
+    {
+      key: 'withdrawNinja',
+      icon: '💨',
+      title: '闪撤忍者',
+      containerClass: 'bg-gradient-to-br from-slate-900/30 to-cyan-900/30 backdrop-blur-md border border-cyan-400/30',
+      titleClass: 'text-cyan-200',
+      valuePrefix: '平均撤回 ',
+      delay: 1.15,
+    },
     {
       key: 'fastestResponder',
       icon: '⚡',

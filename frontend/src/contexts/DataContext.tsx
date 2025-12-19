@@ -37,6 +37,7 @@ interface DataContextType {
   userWordcloudYearly: YearlyUserWordCloudMap | null;
   userActivityMetrics: UserActivityMetricsMap | null;
   userCheckInStreakDays: Record<string, number> | null;
+  hallOfFame: any | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
@@ -53,6 +54,7 @@ interface DataContextType {
   loadUserWordcloudYearly: () => Promise<void>;
   loadUserActivityMetrics: () => Promise<void>;
   loadUserCheckInStreakDays: () => Promise<void>;
+  loadHallOfFame: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -76,6 +78,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userWordcloudYearly, setUserWordcloudYearly] = useState<YearlyUserWordCloudMap | null>(null);
   const [userActivityMetrics, setUserActivityMetrics] = useState<UserActivityMetricsMap | null>(null);
   const [userCheckInStreakDays, setUserCheckInStreakDays] = useState<Record<string, number> | null>(null);
+  const [hallOfFame, setHallOfFame] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -380,6 +383,19 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const loadHallOfFame = async () => {
+    if (hallOfFame) return;
+    try {
+      const res = await fetch('/data/hall_of_fame.json');
+      if (res.ok) {
+        const data = await res.json();
+        setHallOfFame(data);
+      }
+    } catch (err) {
+      console.error('Failed to load hall_of_fame', err);
+    }
+  };
+
   return (
     <DataContext.Provider value={{
       meta,
@@ -400,6 +416,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userWordcloudYearly,
       userActivityMetrics,
       userCheckInStreakDays,
+      hallOfFame,
       isLoading,
       error,
       loadGraphData,
@@ -416,6 +433,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadUserWordcloudYearly,
       loadUserActivityMetrics,
       loadUserCheckInStreakDays,
+      loadHallOfFame,
     }}>
       {children}
     </DataContext.Provider>

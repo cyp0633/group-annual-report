@@ -59,8 +59,8 @@ def compute_wordcloud_data(
     enriched_messages: List[Dict[str, Any]],
     *,
     stopwords_path: Optional[str] = None,
-    monthly_topk: int = 80,
-    yearly_user_topk: int = 60,
+    monthly_topk: int = 800,
+    yearly_user_topk: int = 800,
     include_msg_types: Tuple[str, ...] = ("text", "markdown"),
 ) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, List[Dict[str, Any]]]]:
     """

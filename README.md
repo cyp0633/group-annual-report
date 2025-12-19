@@ -41,7 +41,7 @@ python extract.py # 需要根据脚本提示配置数据库路径
 
 ### 3. 运行分析流水线
 
-在运行前请创建 `analysis/pipeline/chinese_stopwords.txt`，该文件用于词云创建过程中的停用词过滤。
+在运行前请创建 `analysis/pipeline/stopwords.txt`，该文件用于词云创建过程中的停用词过滤。
 
 项目提供了一键式流水线脚本，可完成从原始消息到前端数据的所有处理：
 
@@ -92,3 +92,6 @@ bun run dev
 
 ## 致谢
 
+<https://github.com/QQBackup/QQDecrypt> 项目及其参与者
+<https://github.com/mobyw/GroupChatAnnualReport>
+<https://linux.do/t/topic/416092>

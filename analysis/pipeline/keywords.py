@@ -21,17 +21,17 @@ def load_stopwords(stopwords_path: Optional[str] = None) -> Set[str]:
     
     Args:
         stopwords_path: Custom path to stopwords file. If None, auto-loads
-                       chinese_stopwords.txt from the same directory.
+                       stopwords.txt from the same directory.
     
     Returns:
         Set of stopwords to filter out
     """
     stopwords: Set[str] = set()
 
-    # Auto-load chinese_stopwords.txt from the same directory
+    # Auto-load stopwords.txt from the same directory
     if stopwords_path is None:
         module_dir = Path(__file__).parent
-        default_path = module_dir / "chinese_stopwords.txt"
+        default_path = module_dir / "stopwords.txt"
         if default_path.exists():
             stopwords_path = str(default_path)
     
@@ -62,9 +62,18 @@ def normalize_text_for_keywords(text: str) -> str:
     """Normalize text for keyword extraction."""
     if not text:
         return ""
-    # Remove URLs
+    # Unwrap contentful tags (keep content after colon)
+    # e.g. <分享: Title> -> Title, <语音: Text> -> Text
+    text = re.sub(r"<(?:文件|语音|精华消息|撤回消息|聊天记录|分享|动态)[^:]*: (.*?)>", r"\1", text)
+    
+    # Remove structural/empty tags
+    # e.g. <AT 123>, <图片>, <表情>, <Markdown消息>, <引用消息>
+    # Also <语音> (empty), <分享> (empty)
+    text = re.sub(r"<(?:AT|图片|表情|系统消息|应用消息|Markdown消息|引用消息|动态消息|语音|分享)[^>]*>", "", text)
+
+    # Remove URLS
     text = re.sub(r"(https?://\S+|www\.\S+)", "", text)
-    # Remove @ mentions
+    # Remove @ mentions (legacy format)
     text = re.sub(r"@[\w\-\u4e00-\u9fff]+", "", text)
     # Remove emoji placeholders
     text = re.sub(r"\[[^\]]{1,12}\]", "", text)

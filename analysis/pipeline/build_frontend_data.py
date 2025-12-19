@@ -348,14 +348,14 @@ def main():
     ap.add_argument(
         "--monthly-wordcloud-topk",
         type=int,
-        default=80,
-        help="Top K terms for each monthly group wordcloud (default: 80)",
+        default=800,
+        help="Top K terms for each monthly group wordcloud (default: 800)",
     )
     ap.add_argument(
         "--yearly-user-wordcloud-topk",
         type=int,
-        default=60,
-        help="Top K terms for each user's yearly wordcloud (default: 60)",
+        default=800,
+        help="Top K terms for each user's yearly wordcloud (default: 800)",
     )
 
     ap.add_argument(

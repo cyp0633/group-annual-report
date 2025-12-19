@@ -7,12 +7,56 @@ from typing import Any, Dict, List, Optional
 
 from tqdm import tqdm
 
+# Length limits for user summaries
+SOFT_CHAR_LIMIT = 320  # target length for the summary body
+HARD_CHAR_LIMIT = 360  # overflow threshold that triggers regeneration/trim
+
 # Allow running as a script (uv run ./analysis/pipeline/user_summaries.py ...)
 if __package__ is None:  # pragma: no cover - script mode
     sys.path.append(str(Path(__file__).resolve().parent.parent))
     from pipeline.llm_client import LLMClient
 else:
     from .llm_client import LLMClient
+
+def build_system_prompt(soft_limit: int, hard_limit: int, is_retry: bool = False) -> str:
+    """Construct the system prompt with explicit length guidance."""
+    retry_prefix = ""
+    if is_retry:
+        retry_prefix = (
+            f"【请务必执行】上次正文太长。必须把 summary_markdown 控制在 {soft_limit} 字以内，"
+            f"超过 {hard_limit} 会被直接丢弃。删掉不重要的细节，句子也要更短。\n\n"
+        )
+
+    return (
+        retry_prefix
+        + f"""你是帮群友写年度总结的，要写得有意思，但别刻意搞笑。
+
+写作要求：
+1. 就像平时跟朋友聊天那样，不要想着「我要写个总结」
+2. 从年度头衔（award_title）切入，但别把这个当框架硬套
+3. 从top_topics里挑几个印象深的聊，别每个都提
+4. 正文目标约 {soft_limit} 字，绝对不要超过 {hard_limit} 字；精简句子，删掉不重要的细节
+5. 该损就损，但要损得自然，别为了押韵硬凑
+6. 数字不用全报，有代表性的提一下就行
+7. 网络梗少用，真想用就用大家都懂的
+8. 不用每段都想着起承转合，想到哪说哪
+9. 不要输出字数信息，也不要写提示语或免责声明
+
+避免的坑：
+- 别老是「表面XX实则XX」这种对比句式
+- 别每句都想押韵或者对仗
+- 别堆砌形容词，一个「狠」字够了别再加「精准」「致命」
+- 别刻意找转折，有些事就是平铺直叙也挺好
+- 别每个人都往「潜水但其实很厉害」那个方向写
+- 如果感觉写不完，就优先保留最有意思的点，宁可少点也别超字数
+
+输出格式（JSON）：
+- summary_markdown: 总结正文
+- one_liner: 一句话评价（要准，别玩文字游戏）
+- keywords: 3-5个关键词
+
+记住：像朋友间开玩笑，而不是写段子给观众看。"""
+    )
 
 def load_json(path: Path) -> Any:
     if not path.exists():
@@ -96,6 +140,8 @@ def generate_user_summary(
     top_topics: List[Dict],
     client: LLMClient,
     temperature: float = 0.7,
+    soft_limit: int = SOFT_CHAR_LIMIT,
+    hard_limit: int = HARD_CHAR_LIMIT,
 ) -> Optional[Dict[str, Any]]:
     
     nickname = user_data.get("nickname", "Unknown")
@@ -123,40 +169,35 @@ def generate_user_summary(
         ]
     }
     
-    system_prompt = ("""你是帮群友写年度总结的，要写得有意思，但别刻意搞笑。
-
-写作要求：
-1. 就像平时跟朋友聊天那样，不要想着「我要写个总结」
-2. 从年度头衔（award_title）切入，但别把这个当框架硬套
-3. 从top_topics里挑几个印象深的聊，别每个都提
-4. 400-600字就够了，写太多反而啰嗦
-5. 该损就损，但要损得自然，别为了押韵硬凑
-6. 数字不用全报，有代表性的提一下就行
-7. 网络梗少用，真想用就用大家都懂的
-8. 不用每段都想着起承转合，想到哪说哪
-
-避免的坑：
-- 别老是「表面XX实则XX」这种对比句式
-- 别每句都想押韵或者对仗
-- 别堆砌形容词，一个「狠」字够了别再加「精准」「致命」
-- 别刻意找转折，有些事就是平铺直叙也挺好
-- 别每个人都往「潜水但其实很厉害」那个方向写
-
-输出格式（JSON）：
-- summary_markdown: 总结正文
-- one_liner: 一句话评价（要准，别玩文字游戏）
-- keywords: 3-5个关键词
-
-记住：像朋友间开玩笑，而不是写段子给观众看。"""    )
-    
-    user_prompt = json.dumps(context, ensure_ascii=False, indent=2)
-    
-    try:
+    def call_summary(is_retry: bool = False) -> Optional[Dict[str, Any]]:
+        system_prompt = build_system_prompt(soft_limit, hard_limit, is_retry=is_retry)
+        user_prompt = json.dumps(context, ensure_ascii=False, indent=2)
         return client.call_json(
             prompt=user_prompt,
             system_prompt=system_prompt,
             temperature=temperature,
         )
+
+    try:
+        summary = call_summary()
+        # Regenerate if length overflows
+        if summary:
+            body = summary.get("summary_markdown", "") or ""
+            if len(body) > hard_limit:
+                print(
+                    f"Summary for user {user_id} too long ({len(body)} chars > {hard_limit}), regenerating with stricter limit..."
+                )
+                retry_summary = call_summary(is_retry=True)
+                if retry_summary:
+                    body = retry_summary.get("summary_markdown", "") or ""
+                    # If still too long, trim to hard limit to avoid UI overflow
+                    if len(body) > hard_limit:
+                        trimmed = (body[: hard_limit - 1]).rstrip()
+                        retry_summary["summary_markdown"] = trimmed + "…"
+                        summary = retry_summary
+                    else:
+                        summary = retry_summary
+        return summary
     except Exception as e:
         print(f"Error generating summary for {user_id}: {e}")
         return None

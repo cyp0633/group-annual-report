@@ -102,6 +102,21 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
     const topTopics = sortedTopics.slice(0, 3);
 
     // 3. Best Friend (Jaccard Similarity)
+    // Pre-compute unique topics for all users (optimization)
+    const uniqueTimeline = deduplicateTimelineByTopicId(timeline);
+    const userTopicMap: Record<string, Set<number>> = {};
+    uniqueTimeline.forEach(t => {
+      (t.participants || []).forEach(uid => {
+        if (!userTopicMap[uid]) {
+          userTopicMap[uid] = new Set();
+        }
+        userTopicMap[uid].add(t.topic_id);
+      });
+    });
+    
+    const myTopicIds = new Set(myTopics.map(t => t.topic_id));
+    
+    // Count co-occurrences in unique topics
     const interactionMap: Record<string, number> = {};
     myTopics.forEach(t => {
       (t.participants || []).forEach(uid => {
@@ -119,13 +134,15 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
       if (!otherUser) return;
 
       // Jaccard Index = Intersection / Union
-      // Union = A + B - Intersection
-      const myTotal = user.topic_participation_count || myTopics.length;
-      const otherTotal = otherUser.topic_participation_count || 0;
-      const union = myTotal + otherTotal - count;
+      const otherTopicIds = userTopicMap[uid] || new Set();
+      
+      const myTotal = myTopicIds.size;
+      const otherTotal = otherTopicIds.size;
+      const intersection = count; // Topics they both appear in
+      const union = myTotal + otherTotal - intersection;
       
       // Avoid division by zero
-      const score = union > 0 ? count / union : 0;
+      const score = union > 0 ? intersection / union : 0;
 
       if (score > maxScore) {
         maxScore = score;
@@ -744,7 +761,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
            <motion.div 
              initial={{ scale: 0.9, opacity: 0 }} 
              animate={{ scale: 1, opacity: 1 }} 
-             className="w-full max-w-sm bg-linear-to-b from-slate-800 to-slate-900 p-8 rounded-3xl border border-white/10 shadow-2xl relative overflow-hidden"
+             className="w-full sm:max-w-xl lg:max-w-3xl bg-linear-to-b from-slate-800 to-slate-900 p-8 rounded-3xl border border-white/10 shadow-2xl relative overflow-hidden"
              id="summary-card"
            >
               {/* Card Decor */}
@@ -775,7 +792,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
 
                 {annualSummary ? (
                   <div className="space-y-3">
-                    <div className="text-sm text-gray-300 whitespace-pre-wrap leading-relaxed">
+                    <div className="text-base sm:text-lg text-gray-200 whitespace-pre-wrap leading-relaxed">
                       {annualSummary.summary_markdown}
                     </div>
                     <div className="text-amber-300 text-sm font-semibold">

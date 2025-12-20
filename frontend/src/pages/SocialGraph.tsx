@@ -67,6 +67,22 @@ const SocialGraph: React.FC = () => {
       activeNodeIds.add(Number(edge.target));
     });
 
+    // Get adjacent nodes and edges for selected node
+    const adjacentNodeIds = new Set<string>();
+    const adjacentEdgeKeys = new Set<string>();
+    if (selectedNode) {
+      adjacentNodeIds.add(selectedNode);
+      filteredEdges.forEach(edge => {
+        const sourceId = String(edge.source);
+        const targetId = String(edge.target);
+        if (sourceId === selectedNode || targetId === selectedNode) {
+          adjacentNodeIds.add(sourceId);
+          adjacentNodeIds.add(targetId);
+          adjacentEdgeKeys.add(`${sourceId}-${targetId}`);
+        }
+      });
+    }
+
     // Format nodes with improved coloring and sizing
     const nodes = graphData.nodes
       .filter(node => activeNodeIds.has(Number(node.id)))
@@ -98,8 +114,12 @@ const SocialGraph: React.FC = () => {
         
         const avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${node.id}&s=100`;
 
+        const nodeId = String(node.id);
+        const isAdjacent = !selectedNode || adjacentNodeIds.has(nodeId);
+        const isSelected = selectedNode === nodeId;
+        
         return {
-          id: String(node.id),
+          id: nodeId,
           name: node.name || String(node.id),
           value: val,
           centrality: centrality,
@@ -108,16 +128,20 @@ const SocialGraph: React.FC = () => {
           itemStyle: {
             color: color,
             borderColor: color,
-            borderWidth: selectedNode === String(node.id) ? 4 : 2,
-            shadowBlur: selectedNode === String(node.id) ? 20 : 5,
-            shadowColor: color
+            borderWidth: isSelected ? 4 : 2,
+            shadowBlur: isSelected ? 20 : 5,
+            shadowColor: color,
+            opacity: isAdjacent ? 1 : 0.15
           },
+          tooltip: { show: isAdjacent },
+          emphasis: { disabled: !isAdjacent },
           label: {
             show: normalizedPagerank > 0.6 || val > 30,
             fontSize: 10 + normalizedPagerank * 6,
             color: '#eee',
             textBorderColor: '#000',
-            textBorderWidth: 2
+            textBorderWidth: 2,
+            opacity: isAdjacent ? 1 : 0.3
           }
         };
       });
@@ -125,13 +149,22 @@ const SocialGraph: React.FC = () => {
     // Format edges with better visibility
     const edges = filteredEdges.map(edge => {
       const weight = edge.value || edge.weight || 1;
+      const sourceId = String(edge.source);
+      const targetId = String(edge.target);
+      const edgeKey = `${sourceId}-${targetId}`;
+      const isAdjacent = !selectedNode || adjacentEdgeKeys.has(edgeKey);
+      
       return {
-        source: String(edge.source),
-        target: String(edge.target),
+        source: sourceId,
+        target: targetId,
         value: weight,
+        tooltip: { show: isAdjacent },
+        emphasis: { disabled: !isAdjacent },
         lineStyle: { 
           width: Math.min(4, Math.max(0.3, Math.log(weight + 1) * 0.8)),
-          opacity: Math.min(0.6, 0.1 + Math.log(weight) * 0.15)
+          opacity: isAdjacent 
+            ? Math.min(0.8, 0.2 + Math.log(weight) * 0.2)
+            : 0.05
         }
       };
     });
@@ -228,6 +261,7 @@ const SocialGraph: React.FC = () => {
           emphasis: {
             focus: 'adjacency',
             scale: 1.2,
+            blurScope: 'coordinateSystem',
             label: { 
               show: true,
               fontSize: 14,
@@ -289,9 +323,18 @@ const SocialGraph: React.FC = () => {
   // Handle node click
   const onChartClick = (params: any) => {
     if (params.dataType === 'node') {
-      setSelectedNode(params.data.id === selectedNode ? null : params.data.id);
+      const clickedNodeId = params.data.id;
+      if (clickedNodeId === selectedNode) {
+        // Deselect - restore normal view
+        setSelectedNode(null);
+      } else {
+        // Select new node
+        setSelectedNode(clickedNodeId);
+      }
     }
   };
+
+
 
   return (
     <div className="min-h-screen bg-linear-to-brom-slate-950 via-slate-900 to-black relative overflow-hidden">

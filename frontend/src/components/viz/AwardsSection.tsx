@@ -227,7 +227,7 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
                         className="w-8 h-8 text-xs shrink-0"
                       />
                       <div className="flex flex-col justify-center min-w-0">
-                        <span className="text-sm font-bold text-gray-100 truncate max-w-[160px] leading-tight">
+                        <span className="text-sm font-bold text-gray-100 truncate max-w-40 leading-tight">
                           {winner.nickname}
                         </span>
                         <span className="text-[11px] text-gray-400 leading-tight">

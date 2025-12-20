@@ -291,7 +291,7 @@ const Landing: React.FC = () => {
       return m ? `${Number(m[2])}月` : month;
     };
 
-    const sorted = [...monthSeries].sort((a, b) => b.month.localeCompare(a.month));
+    const sorted = [...monthSeries].sort((a, b) => a.month.localeCompare(b.month));
     const items = sorted
       .map((m) => {
         const metric = pihuawangMetric === 'messages' ? m.top_speaker?.by_messages : m.top_speaker?.by_length;
@@ -307,8 +307,23 @@ const Landing: React.FC = () => {
       })
       .filter(Boolean) as Array<{ month: string; monthLabel: string; userId: number; nickname: string; value: number }>;
 
-    return items.slice(0, 6);
+    return items;
   }, [globalStats, users, pihuawangMetric]);
+
+  const dateRange = useMemo(() => {
+    const formatDate = (value?: string | null) => {
+      if (!value) return null;
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return null;
+      return date.toLocaleDateString('zh-CN');
+    };
+
+    const start = formatDate(meta?.start_timestamp);
+    const end = formatDate(meta?.end_timestamp);
+    if (!start && !end) return null;
+    if (start && end) return `${start} - ${end}`;
+    return start ?? end;
+  }, [meta?.start_timestamp, meta?.end_timestamp]);
 
   if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center animate-pulse">Loading Universe...</div>;
 
@@ -331,10 +346,16 @@ const Landing: React.FC = () => {
           <span className="text-white">年度群聊报告</span>
         </h1>
 
-        <p className="text-xl md:text-2xl text-gray-400 mb-12 font-light drop-shadow-md">
+        <p className="text-xl md:text-2xl text-gray-400 mb-6 font-light drop-shadow-md">
           穿越 <span className="font-mono text-cyan-300 font-bold"><AnimatedNumber value={meta?.total_messages || 0} /></span> 条消息的星河，<br />
           重温 <span className="font-mono text-purple-300 font-bold"><AnimatedNumber value={meta?.total_topics || 0} /></span> 个难忘瞬间。
         </p>
+
+        {dateRange && (
+          <div className="text-sm md:text-base text-gray-500 mb-10 font-mono">
+            统计周期 {dateRange}
+          </div>
+        )}
 
         <div className="flex flex-col md:flex-row gap-6 justify-center items-center pointer-events-auto"> {/* Re-enable pointer events for buttons */}
           <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full md:w-auto">
@@ -484,31 +505,33 @@ const Landing: React.FC = () => {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-w-5xl mx-auto">
-              {monthlyPihuawang.map((item, idx) => (
-                <motion.div
-                  key={item.month}
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 1.1 + idx * 0.05 }}
-                  className="bg-linear-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-6 text-center hover:scale-105 transition-transform flex flex-col items-center"
-                >
-                  {/* <div className="text-4xl mb-3">🗣️</div> */}
-                  <div className="text-2xl font-bold text-emerald-300 mb-2">{item.monthLabel}</div>
-                  <div className="text-sm text-emerald-200/70 mb-2">屁话王</div>
-                  <UserAvatar
-                    userId={item.userId}
-                    nickname={item.nickname}
-                    className="w-16 h-16 mb-2 text-2xl"
-                  />
-                  <div className="text-2xl font-black text-white mb-1">{item.nickname}</div>
-                  <div className="text-sm text-gray-400">
-                    {pihuawangMetric === 'messages'
-                      ? `${item.value.toLocaleString()} 条消息`
-                      : `${item.value.toLocaleString()} 字/词`}
-                  </div>
-                </motion.div>
-              ))}
+            <div className="overflow-x-auto pb-4 -mx-4 px-4">
+              <div className="flex gap-4 min-w-max">
+                {monthlyPihuawang.map((item, idx) => (
+                  <motion.div
+                    key={item.month}
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ delay: 1.1 + idx * 0.05 }}
+                    className="bg-linear-to-br from-emerald-900/25 to-cyan-900/20 backdrop-blur-md border border-emerald-500/25 rounded-xl p-4 text-center hover:scale-105 transition-transform flex flex-col items-center w-36 shrink-0"
+                  >
+                    {/* <div className="text-4xl mb-3">🗣️</div> */}
+                    <div className="text-xl font-bold text-emerald-300 mb-1">{item.monthLabel}</div>
+                    <div className="text-xs text-emerald-200/70 mb-2">屁话王</div>
+                    <UserAvatar
+                      userId={item.userId}
+                      nickname={item.nickname}
+                      className="w-12 h-12 mb-2 text-xl"
+                    />
+                    <div className="text-base font-black text-white mb-1 truncate w-full px-1">{item.nickname}</div>
+                    <div className="text-xs text-gray-400">
+                      {pihuawangMetric === 'messages'
+                        ? `${item.value.toLocaleString()} 条`
+                        : `${item.value.toLocaleString()} 字`}
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
             </div>
           </div>
         )}

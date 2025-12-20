@@ -9,6 +9,15 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from tqdm import tqdm
 
+
+class SensitivePromptError(Exception):
+    pass
+
+
+def is_sensitive_prompt_error(error: Exception) -> bool:
+    error_str = str(error).lower()
+    return "datainspectionfailed" in error_str or "data inspection failed" in error_str
+
 # Length limits for user summaries
 SOFT_CHAR_LIMIT = 320  # target length for the summary body
 HARD_CHAR_LIMIT = 360  # overflow threshold that triggers regeneration/trim
@@ -563,6 +572,50 @@ def build_user_prompt_context(
         context["topic_samples"].append(entry)
 
     return context
+
+
+def build_aggregated_prompt_context(
+    user_id: str,
+    user_data: Dict[str, Any],
+    activity_metrics: Dict[str, Any],
+    award: Optional[Dict[str, Any]],
+    top_topics: List[Dict[str, Any]],
+    user_messaging_style: Optional[Dict[str, Any]] = None,
+    user_persona: Optional[Dict[str, Any]] = None,
+    topic_loyalty: Optional[Dict[str, Any]] = None,
+    social_centrality: Optional[Dict[str, Any]] = None,
+    checkin_streak_days: Optional[int] = None,
+    topic_labels_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    topic_keywords_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    topic_metrics_extra_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    topic_messages_map: Optional[Dict[int, List[Dict[str, Any]]]] = None,
+    seq_to_topic: Optional[Dict[int, int]] = None,
+    max_input_tokens: int = 150_000,
+    max_topics: int = 45,
+) -> Dict[str, Any]:
+    context = build_user_prompt_context(
+        user_id=user_id,
+        user_data=user_data,
+        activity_metrics=activity_metrics,
+        award=award,
+        top_topics=top_topics,
+        user_messaging_style=user_messaging_style,
+        user_persona=user_persona,
+        topic_loyalty=topic_loyalty,
+        social_centrality=social_centrality,
+        checkin_streak_days=checkin_streak_days,
+        topic_labels_map=topic_labels_map,
+        topic_keywords_map=topic_keywords_map,
+        topic_metrics_extra_map=topic_metrics_extra_map,
+        topic_messages_map=topic_messages_map,
+        seq_to_topic=seq_to_topic,
+        max_input_tokens=max_input_tokens,
+        max_topics=max_topics,
+        max_samples_per_topic=0,
+        max_context_windows_per_topic=0,
+    )
+    context["notable_quotes"] = []
+    return context
 def generate_user_summary(
     user_id: str,
     user_data: Dict,
@@ -618,13 +671,17 @@ def generate_user_summary(
         breakdown = compute_prompt_size_breakdown(base_system_prompt, context)
         print_prompt_size_breakdown(user_id, nickname, breakdown)
     
-    def call_summary(is_retry: bool = False) -> Optional[Dict[str, Any]]:
+    def call_summary(
+        is_retry: bool = False,
+        prompt_context: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
         system_prompt = (
             base_system_prompt
             if not is_retry
             else build_system_prompt(soft_limit, hard_limit, is_retry=True)
         )
-        user_prompt = json.dumps(context, ensure_ascii=False, indent=2)
+        active_context = prompt_context or context
+        user_prompt = json.dumps(active_context, ensure_ascii=False, indent=2)
         
         if dry_run:
             print(f"\n{'='*80}")
@@ -659,6 +716,8 @@ def generate_user_summary(
                 time.sleep(2)
                 continue
             except Exception as e:
+                if is_sensitive_prompt_error(e):
+                    raise SensitivePromptError(str(e)) from e
                 error_str = str(e).lower()
                 # Check for rate limit errors
                 if 'rate limit' in error_str or 'too many requests' in error_str or '429' in error_str:
@@ -671,7 +730,33 @@ def generate_user_summary(
                 raise
 
     try:
-        summary = call_summary()
+        active_context = context
+        aggregated = False
+        try:
+            summary = call_summary(prompt_context=active_context)
+        except SensitivePromptError as e:
+            print(f"[{user_id}] Sensitive prompt detected ({e}), regenerating with aggregated context...")
+            active_context = build_aggregated_prompt_context(
+                user_id=user_id,
+                user_data=user_data,
+                activity_metrics=activity_metrics,
+                award=award,
+                top_topics=top_topics,
+                user_messaging_style=user_messaging_style,
+                user_persona=user_persona,
+                topic_loyalty=topic_loyalty,
+                social_centrality=social_centrality,
+                checkin_streak_days=checkin_streak_days,
+                topic_labels_map=topic_labels_map,
+                topic_keywords_map=topic_keywords_map,
+                topic_metrics_extra_map=topic_metrics_extra_map,
+                topic_messages_map=topic_messages_map,
+                seq_to_topic=seq_to_topic,
+                max_input_tokens=max_input_tokens,
+                max_topics=max_topics,
+            )
+            aggregated = True
+            summary = call_summary(prompt_context=active_context)
         # Regenerate if length overflows
         if summary:
             body = summary.get("summary_markdown", "") or ""
@@ -679,7 +764,33 @@ def generate_user_summary(
                 print(
                     f"Summary for user {user_id} too long ({len(body)} chars > {hard_limit}), regenerating with stricter limit..."
                 )
-                retry_summary = call_summary(is_retry=True)
+                try:
+                    retry_summary = call_summary(is_retry=True, prompt_context=active_context)
+                except SensitivePromptError as e:
+                    if aggregated:
+                        raise
+                    print(f"[{user_id}] Sensitive prompt detected ({e}), regenerating with aggregated context...")
+                    active_context = build_aggregated_prompt_context(
+                        user_id=user_id,
+                        user_data=user_data,
+                        activity_metrics=activity_metrics,
+                        award=award,
+                        top_topics=top_topics,
+                        user_messaging_style=user_messaging_style,
+                        user_persona=user_persona,
+                        topic_loyalty=topic_loyalty,
+                        social_centrality=social_centrality,
+                        checkin_streak_days=checkin_streak_days,
+                        topic_labels_map=topic_labels_map,
+                        topic_keywords_map=topic_keywords_map,
+                        topic_metrics_extra_map=topic_metrics_extra_map,
+                        topic_messages_map=topic_messages_map,
+                        seq_to_topic=seq_to_topic,
+                        max_input_tokens=max_input_tokens,
+                        max_topics=max_topics,
+                    )
+                    aggregated = True
+                    retry_summary = call_summary(is_retry=True, prompt_context=active_context)
                 if retry_summary:
                     body = retry_summary.get("summary_markdown", "") or ""
                     # If still too long, trim to hard limit to avoid UI overflow

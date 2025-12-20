@@ -32,26 +32,26 @@ def generate_topic_label(
 请对这个话题进行分类和情绪打分。
 
 分类类别（选择一个）：
-- 生活
-- 游戏
-- 工作
-- 情感
-- 时政
-- 沙雕
+- 学术工作（论文、读研、博士、求职、工作相关话题）
+- 生活日常（旅游、聚会、宿舍、健身、日常生活）
+- 游戏娱乐（游戏、桌游、影视、动漫作品讨论）
+- 情感关系（恋爱、脱单、相亲、人际关系、冲突）
+- 时事八卦（新闻评论、校园八卦、同学八卦、社会事件）
+- 消费购物（美食、电子产品、购物、消费讨论）
 
 情绪分数：1-10 的整数
-- 1-3: 极丧/负面
-- 4-6: 中性/平淡
-- 7-10: 极乐/正面
+- 1-3: 极丧/负面（吐槽、抱怨、悲观）
+- 4-6: 中性/平淡（客观讨论、争论）
+- 7-10: 极乐/正面（开心、庆祝、安利推荐）
 
 请以 JSON 格式返回，包含以下字段：
-- "category": 分类类别
+- "category": 分类类别（必须从上述6个类别中选择一个）
 - "sentiment_score": 情绪分数（整数）
 
 示例：
 {{
-  "category": "情感",
-  "sentiment_score": 7
+  "category": "学术工作",
+  "sentiment_score": 3
 }}"""
 
     system_prompt = "你是一个话题分类和情绪分析助手，能够准确判断话题类别和情绪倾向。"
@@ -60,14 +60,14 @@ def generate_topic_label(
         result = client.call_json(prompt=prompt, system_prompt=system_prompt)
         return {
             "topic_id": topic_id,
-            "category": result.get("category", "生活"),
+            "category": result.get("category", "生活日常"),
             "sentiment_score": int(result.get("sentiment_score", 5)),
         }
     except Exception as e:
         print(f"  Error generating label for topic {topic_id}: {e}")
         return {
             "topic_id": topic_id,
-            "category": "生活",
+            "category": "生活日常",
             "sentiment_score": 5,
         }
 

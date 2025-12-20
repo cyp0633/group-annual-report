@@ -83,6 +83,9 @@ REQUIRED_FILES = [
     "user_annual_summaries.json",
 ]
 
+# NOTE: enriched_messages.jsonl is intentionally excluded from frontend assets
+# to keep the deployed bundle small. It is only needed for local analysis.
+
 
 def run_chat_topics(
     input_path: Path,
@@ -576,6 +579,12 @@ def main() -> None:
     print(f"[done] Copied {len(copied)} files to {front_data_dir}")
     for path in copied:
         print(f"    - {path}")
+
+    # Remove any stale enriched_messages.jsonl in frontend assets to avoid oversized deploys.
+    enriched_front = front_data_dir / "enriched_messages.jsonl"
+    if enriched_front.exists():
+        enriched_front.unlink()
+        print(f"[cleanup] Removed {enriched_front} (not required for frontend)")
 
     if not args.yes:
         print("All steps completed.")

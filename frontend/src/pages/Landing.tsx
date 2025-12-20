@@ -337,7 +337,7 @@ const Landing: React.FC = () => {
         <TopicGalaxy segments={galaxySegments} />
       </div>
 
-      <div className="z-10 text-center max-w-4xl px-4 pointer-events-none"> {/* Disable pointer events to let clicks pass to chart */}
+      <div className="z-10 text-center w-full max-w-4xl px-4 pointer-events-none"> {/* Disable pointer events to let clicks pass to chart */}
         <h1 className="text-6xl md:text-8xl font-black mb-6 tracking-tighter drop-shadow-2xl">
           <span className="bg-linear-to-r from-cyan-400 via-blue-500 to-purple-600 bg-clip-text text-transparent">
             2025
@@ -357,17 +357,17 @@ const Landing: React.FC = () => {
           </div>
         )}
 
-        <div className="flex flex-col md:flex-row gap-6 justify-center items-center pointer-events-auto"> {/* Re-enable pointer events for buttons */}
-          <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full md:w-auto">
-            话题时间线
-          </Link>
-          <div className="flex gap-4 w-full md:w-auto justify-center">
-            <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap">
+        <div className="flex flex-col md:flex-row gap-4 justify-center items-center pointer-events-auto w-full"> {/* Re-enable pointer events for buttons */}
+          <div className="flex flex-col gap-4 w-full max-w-sm sm:max-w-none sm:flex-row sm:w-auto justify-center items-stretch">
+            <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full sm:w-auto">
+              话题时间线
+            </Link>
+            <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm w-full sm:w-auto">
               我的报告
             </Link>
             <Link
               to="/graph"
-              className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm whitespace-nowrap"
+              className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm w-full sm:w-auto"
             >
               关系网
             </Link>
@@ -381,7 +381,7 @@ const Landing: React.FC = () => {
         {/* Year in Numbers Grid */}
         {yearStats && (
           <div className="mt-16 pointer-events-auto">
-            <div className="grid grid-cols-3 gap-4 max-w-2xl mx-auto">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-w-2xl mx-auto">
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}

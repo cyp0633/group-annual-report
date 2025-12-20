@@ -19,10 +19,10 @@
 
 ```bash
 # 交互式运行（沿用默认路径，从 messages.json 开始）
-python -m analysis.run_pipeline
+uv run -m analysis.run_pipeline
 
 # 非交互/CI 场景
-python -m analysis.run_pipeline --yes
+uv run -m analysis.run_pipeline --yes
 ```
 
 要点：
@@ -65,7 +65,7 @@ pip install jieba
 将消息映射到 topic 和 segment：
 
 ```bash
-python -m analysis.pipeline.enrich_messages \
+uv run -m analysis.pipeline.enrich_messages \
   --input messages.json \
   --segments analysis/out_topics/segments_with_topics.json \
   --out analysis/out_frontend/enriched_messages.jsonl
@@ -80,7 +80,7 @@ python -m analysis.pipeline.enrich_messages \
 生成所有前端 JSON 文件（不含 LLM 奖项）：
 
 ```bash
-python -m analysis.pipeline.build_frontend_data \
+uv run -m analysis.pipeline.build_frontend_data \
   --input messages.json \
   --enriched analysis/out_frontend/enriched_messages.jsonl \
   --segments analysis/out_topics/segments_with_topics.json \
@@ -117,7 +117,7 @@ python -m analysis.pipeline.build_frontend_data \
 ### 3.2 生成话题分类/情绪
 
 ```bash
-python -m analysis.pipeline.llm_topic_labels \
+uv run -m analysis.pipeline.llm_topic_labels \
   --topics analysis/out_topics/topic_stats.json \
   --out analysis/out_frontend/topics_labels_extra.json \
   --skip-noise  # 跳过噪声 topic (topic_id == -1)
@@ -133,7 +133,7 @@ python -m analysis.pipeline.llm_topic_labels \
 在生成奖项和标签后，重新运行 `build_frontend_data` 以合并 LLM 结果：
 
 ```bash
-python -m analysis.pipeline.build_frontend_data \
+uv run -m analysis.pipeline.build_frontend_data \
   --input messages.json \
   --enriched analysis/out_frontend/enriched_messages.jsonl \
   --segments analysis/out_topics/segments_with_topics.json \
@@ -152,24 +152,24 @@ python analysis/chat_topics_dashscope.py \
   --api-key $DASHSCOPE_API_KEY
 
 # 2. 消息打标
-python -m analysis.pipeline.enrich_messages \
+uv run -m analysis.pipeline.enrich_messages \
   --input messages.json \
   --out analysis/out_frontend/enriched_messages.jsonl
 
 # 3. 生成基础前端数据
-python -m analysis.pipeline.build_frontend_data \
+uv run -m analysis.pipeline.build_frontend_data \
   --input messages.json \
   --out analysis/out_frontend
 
 # 4. LLM 跑批（可选）
 export DASHSCOPE_API_KEY="your-key"  # 或使用 OPENAI_API_KEY
-python -m analysis.pipeline.llm_topic_labels \
+uv run -m analysis.pipeline.llm_topic_labels \
   --out analysis/out_frontend/topics_labels_extra.json \
   --skip-noise \
   --resume
 
 # 5. 重新生成前端数据（包含 LLM 结果）
-python -m analysis.pipeline.build_frontend_data \
+uv run -m analysis.pipeline.build_frontend_data \
   --input messages.json \
   --topic-labels analysis/out_frontend/topics_labels_extra.json \
   --out analysis/out_frontend

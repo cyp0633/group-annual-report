@@ -10,6 +10,7 @@ Output: topics_labels_extra.json with category and sentiment_score
 
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict
 
@@ -95,6 +96,12 @@ def main():
         help="Maximum number of topics to process (for testing)",
     )
     ap.add_argument(
+        "--max-workers",
+        type=int,
+        default=4,
+        help="Concurrency for labeling",
+    )
+    ap.add_argument(
         "--skip-noise",
         action="store_true",
         help="Skip noise topics (topic_id == -1)",
@@ -111,14 +118,32 @@ def main():
     )
     ap.add_argument(
         "--model",
-        default=None,
-        help="Model name (or set OPENAI_MODEL, default: Moonshot-Kimi-K2-Instruct)",
+        default="qwen3-vl-plus",
+        help="Model name (or set OPENAI_MODEL, default: qwen3-vl-plus)",
     )
     ap.add_argument(
         "--rate-limit-delay",
         type=float,
         default=None,
         help="Rate limit delay in seconds (or set via LLMClient default: 0.1)",
+    )
+    ap.add_argument(
+        "--rpm",
+        type=int,
+        default=1200,
+        help="Requests per minute limit (shared across threads)",
+    )
+    ap.add_argument(
+        "--tpm",
+        type=int,
+        default=1_000_000,
+        help="Tokens per minute limit (rough estimate)",
+    )
+    ap.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=None,
+        help="Max output tokens per request",
     )
     ap.add_argument(
         "--max-retries",
@@ -131,6 +156,27 @@ def main():
         type=float,
         default=None,
         help="Base retry delay in seconds (or set via LLMClient default: 1.0)",
+    )
+    ap.add_argument(
+        "--use-responses",
+        action="store_true",
+        help="Use OpenAI responses API (recommended for reasoning models)",
+    )
+    ap.add_argument(
+        "--reasoning-effort",
+        default=None,
+        help="Reasoning effort level for reasoning models (e.g. low/medium/high)",
+    )
+    ap.add_argument(
+        "--reasoning-max-tokens",
+        type=int,
+        default=None,
+        help="Reasoning token budget for reasoning models",
+    )
+    ap.add_argument(
+        "--enable-thinking",
+        action="store_true",
+        help="Enable thinking mode (default: disabled for qwen3-vl-plus)",
     )
 
     args = ap.parse_args()
@@ -168,6 +214,10 @@ def main():
         print(f"    Resuming: {len(existing_labels)} labels already exist")
 
     # Initialize LLM client
+    extra_body = {}
+    if args.enable_thinking or str(args.model or "").lower().startswith("qwen3"):
+        extra_body["enable_thinking"] = bool(args.enable_thinking)
+
     client = LLMClient(
         api_key=args.api_key,
         base_url=args.base_url,
@@ -175,27 +225,51 @@ def main():
         max_retries=args.max_retries,
         retry_delay=args.retry_delay,
         rate_limit_delay=args.rate_limit_delay,
+        rpm=args.rpm,
+        tpm=args.tpm,
+        max_output_tokens=args.max_output_tokens,
+        use_responses=args.use_responses if args.use_responses else None,
+        reasoning_effort=args.reasoning_effort,
+        reasoning_max_tokens=args.reasoning_max_tokens,
+        extra_body=extra_body,
     )
 
     # Generate labels
     labels = list(existing_labels.values())
-    for idx, (topic_id, stats) in enumerate(topics_to_process, 1):
+    pending = []
+    for topic_id, stats in topics_to_process:
         if topic_id in existing_labels:
-            print(f"[{idx}/{len(topics_to_process)}] Skipping topic {topic_id} (already done)")
             continue
+        pending.append((topic_id, stats))
 
-        print(f"[{idx}/{len(topics_to_process)}] Processing topic {topic_id}: {stats.get('title', '')[:30]}...")
-        label = generate_topic_label(
-            client,
-            topic_id,
-            stats.get("title", ""),
-            stats.get("summary", ""),
-        )
-        labels.append(label)
+    if not pending:
+        print("[done] No new topics to process.")
+        return
 
-        # Save incrementally
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        write_json(args.out, labels)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    total = len(pending)
+    print(f"[3] Concurrent labeling: workers={args.max_workers}, total={total}")
+
+    with ThreadPoolExecutor(max_workers=args.max_workers) as executor:
+        futures = {}
+        for topic_id, stats in pending:
+            title = stats.get("title", "")
+            futures[
+                executor.submit(
+                    generate_topic_label,
+                    client,
+                    topic_id,
+                    title,
+                    stats.get("summary", ""),
+                )
+            ] = (topic_id, title)
+        for idx, fut in enumerate(as_completed(futures), 1):
+            topic_id, title = futures[fut]
+            label = fut.result()
+            labels.append(label)
+            snippet = (title or "")[:30]
+            print(f"[{idx}/{total}] Completed topic {topic_id}: {snippet}...")
+            write_json(args.out, labels)
 
     print(f"[done] Labels written to {args.out}")
     print(f"    Total labels: {len(labels)}")
@@ -203,4 +277,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

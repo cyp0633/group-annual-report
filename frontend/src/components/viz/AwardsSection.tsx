@@ -217,22 +217,26 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
                 </div>
               </div>
             ) : (
-              <div className="mt-1 space-y-3">
-                {winners.map((winner) => (
-                  <div key={winner.userId} className="flex items-center justify-center gap-3 text-left">
-                    <UserAvatar
-                      userId={winner.userId}
-                      nickname={winner.nickname}
-                      className="w-10 h-10 text-sm shrink-0"
-                    />
-                    <div>
-                      <div className="text-lg font-black text-white leading-tight">{winner.nickname}</div>
-                      <div className="text-xs text-gray-400">
-                        {cfg.valuePrefix ? `${cfg.valuePrefix}${winner.value}` : winner.value}
+              <div className="mt-2 w-full flex justify-center">
+                <div className="flex flex-col gap-1 w-fit max-w-full">
+                  {winners.map((winner) => (
+                    <div key={winner.userId} className="flex items-center gap-3 py-1 text-left">
+                      <UserAvatar
+                        userId={winner.userId}
+                        nickname={winner.nickname}
+                        className="w-8 h-8 text-xs shrink-0"
+                      />
+                      <div className="flex flex-col justify-center min-w-0">
+                        <span className="text-sm font-bold text-gray-100 truncate max-w-[160px] leading-tight">
+                          {winner.nickname}
+                        </span>
+                        <span className="text-[11px] text-gray-400 leading-tight">
+                          {cfg.valuePrefix ? `${cfg.valuePrefix}${winner.value}` : winner.value}
+                        </span>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
           </motion.div>

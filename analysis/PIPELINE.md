@@ -109,6 +109,7 @@ uv run -m analysis.pipeline.build_frontend_data \
 - `media_stats.json`: 多媒体统计（语音/分享/文件）
 - `wordcloud_monthly.json`: 全群每月词云（用于时间轴每月开头展示）
 - `wordcloud_user_yearly.json`: 每人年度词云（用于个人报告展示）
+- `user_annual_summaries.json`: 用户年度总结（LLM 生成，可选）
 
 ## 步骤 3: LLM 跑批（可选）
 
@@ -128,7 +129,48 @@ uv run -m analysis.pipeline.llm_topic_labels \
 
 **注意**: 如果某些 topic 缺少 `title` 或 `summary`，脚本会跳过并给出警告。需要先运行 `chat_topics_dashscope.py` 生成话题标签（不要使用 `--no-labels`）。
 
-### 3.3 重新生成前端数据（包含 LLM 结果）
+### 3.3 生成用户年度总结
+
+```bash
+uv run -m analysis.pipeline.user_summaries \
+  --out analysis/out_frontend \
+  --api-key $DASHSCOPE_API_KEY \
+  --model kimi-k2-thinking \
+  --max-users 100 \
+  --max-workers 4
+```
+
+**输出**: `analysis/out_frontend/user_annual_summaries.json`
+
+**功能说明**:
+- 为活跃用户（消息数 > 50）生成个性化年度总结
+- 基于用户奖项、话题参与、活跃度等数据生成自然语言总结
+- 自动控制长度（目标约 320 字，硬限制 360 字）
+- 支持断点续跑和并发生成
+
+**参数说明**:
+- `--max-users`: 处理的最大用户数（默认 100，按消息数降序）
+- `--max-workers`: 并发线程数（默认 4）
+- `--dry-run`: 测试模式，打印完整 prompt 但不发送 API 请求
+- `--model`: 模型名称（推荐 `kimi-k2-thinking` 或 `deepseek-reasoner`）
+- 其他参数同 `llm_topic_labels`（`--rpm`, `--tpm`, `--use-responses` 等）
+
+**测试/调试用法**:
+```bash
+# 先用 --dry-run 测试 prompt
+uv run -m analysis.pipeline.user_summaries \
+  --out analysis/out_frontend \
+  --max-users 3 \
+  --dry-run
+
+# 确认 prompt 无误后正式运行
+uv run -m analysis.pipeline.user_summaries \
+  --out analysis/out_frontend \
+  --api-key $DASHSCOPE_API_KEY \
+  --max-users 100
+```
+
+### 3.4 重新生成前端数据（包含 LLM 结果）
 
 在生成奖项和标签后，重新运行 `build_frontend_data` 以合并 LLM 结果：
 
@@ -168,7 +210,13 @@ uv run -m analysis.pipeline.llm_topic_labels \
   --skip-noise \
   --resume
 
-# 5. 重新生成前端数据（包含 LLM 结果）
+# 5. 生成用户年度总结（可选）
+uv run -m analysis.pipeline.user_summaries \
+  --out analysis/out_frontend \
+  --api-key $DASHSCOPE_API_KEY \
+  --max-users 100
+
+# 6. 重新生成前端数据（包含 LLM 结果）
 uv run -m analysis.pipeline.build_frontend_data \
   --input messages.json \
   --topic-labels analysis/out_frontend/topics_labels_extra.json \
@@ -382,6 +430,14 @@ uv run -m analysis.pipeline.build_frontend_data \
 - `article`: app_msg 中包含 "structmsg" 或 "news"
 - `xiaohongshu`: 需扩展识别逻辑
 - `other`: 未识别的平台
+
+### user_annual_summaries.json **[新增，可选]**
+用户年度总结（LLM 生成），每个用户包含：
+- `summary_markdown`: 总结正文（自然语言，约 320 字）
+- `one_liner`: 一句话评价
+- `keywords`: 3-5 个关键词
+
+**注意**: 此文件需要运行 `user_summaries.py` 单独生成，不包含在 `build_frontend_data` 的默认输出中。
 
 ## 常见问题
 

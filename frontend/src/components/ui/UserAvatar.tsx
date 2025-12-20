@@ -5,12 +5,19 @@ interface UserAvatarProps {
   nickname: string;
   size?: 40 | 100 | 140 | 640;
   className?: string;
+  avatarDataUrl?: string;
 }
 
-const UserAvatar: React.FC<UserAvatarProps> = ({ userId, nickname, size = 100, className = '' }) => {
+const UserAvatar: React.FC<UserAvatarProps> = ({
+  userId,
+  nickname,
+  size = 100,
+  className = '',
+  avatarDataUrl,
+}) => {
   const [imgError, setImgError] = useState(false);
 
-  const avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${userId}&s=${size}`;
+  const avatarUrl = avatarDataUrl || `https://q1.qlogo.cn/g?b=qq&nk=${userId}&s=${size}`;
 
   if (imgError || !userId) {
     return (

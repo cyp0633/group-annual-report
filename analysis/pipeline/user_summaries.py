@@ -16,7 +16,7 @@ class SensitivePromptError(Exception):
 
 def is_sensitive_prompt_error(error: Exception) -> bool:
     error_str = str(error).lower()
-    return "datainspectionfailed" in error_str or "data inspection failed" in error_str
+    return "datainspectionfailed" in error_str or "data_inspection_failed" in error_str
 
 # Length limits for user summaries
 SOFT_CHAR_LIMIT = 320  # target length for the summary body
@@ -84,14 +84,14 @@ def build_system_prompt(soft_limit: int, hard_limit: int, is_retry: bool = False
 - one_liner: 一句话印象（真实，别抖机灵）
 - keywords: 3-5个关键词
 
-输出样例：
+输出格式样例：
 
 ```json
-{
+{{
   "summary_markdown": "今年在群里经常能看到你分享做饭的事。从蒜蓉西兰花到糖醋排骨，感觉你是真的在认真研究怎么做菜，虽然偶尔也会翻车，那次糖醋排骨放多了醋，你自己都笑了半天。\n平时下班晚的时候，你会说「刚下班，准备去楼下吃个面」，看得出工作挺忙的。不过周末的时候，你又会约大家一起去西湖边走走，这种张弛有度的生活节奏还挺让人羡慕的。\n印象里你推荐过几家餐厅，每次都会说得比较具体，什么菜好吃、环境怎么样，感觉是真的去吃过才分享的。总之，这一年你在群里贡献了不少生活气息，挺好的。",
   "one_liner": "一个认真生活、偶尔翻车、喜欢分享日常的群友。",
   "keywords": ["做饭分享", "餐厅推荐", "周末出游", "工作忙碌"]
-}
+}}
 ```
 
 **记住：是给朋友写的年度回顾，不是写脱口秀段子。温和、真实、有细节，比刻薄、搞笑、空洞要好。**"""

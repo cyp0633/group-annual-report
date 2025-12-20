@@ -73,6 +73,12 @@ def normalize_text_for_keywords(text: str) -> str:
 
     # Remove URLS
     text = re.sub(r"(https?://\S+|www\.\S+)", "", text)
+    text = re.sub(
+        r"\b[\w.-]+\.(?:com|cn|net|org|io|edu|gov|co|ai|me|cc|tv|app|dev|top)\b",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
     # Remove @ mentions (legacy format)
     text = re.sub(r"@[\w\-\u4e00-\u9fff]+", "", text)
     # Remove emoji placeholders
@@ -99,6 +105,22 @@ def is_valid_keyword(word: str, stopwords: Set[str]) -> bool:
     
     # Check stopwords first (most common case)
     if word in stopwords:
+        return False
+
+    lower_word = word.lower()
+    if "http://" in lower_word or "https://" in lower_word or "www." in lower_word:
+        return False
+    if re.match(
+        r"^[\w.-]+\.(?:com|cn|net|org|io|edu|gov|co|ai|me|cc|tv|app|dev|top)$",
+        lower_word,
+    ):
+        return False
+    if lower_word in {
+        "jpg", "jpeg", "png", "gif", "bmp", "webp",
+        "mp4", "mov", "avi", "mkv",
+        "pdf", "ppt", "pptx", "doc", "docx", "xls", "xlsx",
+        "zip", "rar", "7z", "tar", "gz", "txt",
+    }:
         return False
     
     # Filter very short words (but keep single meaningful Chinese chars)

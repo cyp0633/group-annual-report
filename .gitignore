@@ -17,3 +17,4 @@ frontend/public/data/*
 *.npy
 *.db
 
+analysis/out_frontend/*

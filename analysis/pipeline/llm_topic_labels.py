@@ -72,7 +72,7 @@ def generate_topic_label(
         }
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description="Generate topic labels using LLM")
     ap.add_argument(
         "--topics",
@@ -179,7 +179,7 @@ def main():
         help="Enable thinking mode (default: disabled for qwen3-vl-plus)",
     )
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     print("[1] Loading topics...")
     topic_stats = load_topic_stats(args.topics)
@@ -273,6 +273,29 @@ def main():
 
     print(f"[done] Labels written to {args.out}")
     print(f"    Total labels: {len(labels)}")
+
+
+def run_llm_topic_labels(
+    topics_path: str,
+    out_path: str,
+    api_key: str | None = None,
+    extra_args: list[str] | None = None,
+) -> None:
+    """
+    Programmatic runner for topic labeling.
+    """
+    argv = [
+        "--topics",
+        str(topics_path),
+        "--out",
+        str(out_path),
+    ]
+    if api_key:
+        argv.extend(["--api-key", api_key])
+    if extra_args:
+        argv.extend(extra_args)
+    
+    main(argv)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import List, Sequence
 
 from analysis.chat_topics_dashscope import run_chat_topics as run_chat_topics_module
+from analysis.pipeline.llm_topic_labels import run_llm_topic_labels as run_llm_topic_labels_module
 
 from analysis.pipeline.build_frontend_data import (
     build_meta,
@@ -103,6 +104,22 @@ def run_chat_topics(
     )
 
 
+def run_topic_labels(
+    topics_path: Path,
+    out_path: Path,
+    api_key: str | None,
+    extra_args: Sequence[str] | None = None,
+) -> None:
+    """Run llm_topic_labels via module."""
+    argv = list(extra_args) if extra_args else None
+    run_llm_topic_labels_module(
+        topics_path=str(topics_path),
+        out_path=str(out_path),
+        api_key=api_key,
+        extra_args=argv,
+    )
+
+
 def confirm(message: str, default: bool = True) -> bool:
     """Simple interactive confirm helper."""
     suffix = "[Y/n]" if default else "[y/N]"
@@ -140,6 +157,10 @@ def build_frontend_assets(
     stopwords_path: Path | None = None,
     galaxy_top_segments: int = 400,
     pre_enriched: List[dict] | None = None,
+    embed_avatars: bool = False,
+    avatar_cache_dir: Path | None = None,
+    avatar_size: int = 140,
+    avatar_timeout: float = 5.0,
 ) -> List[Path]:
     """Run the same steps as build_frontend_data.main and return written files."""
     print("[2] Loading data for frontend build...")
@@ -236,7 +257,16 @@ def build_frontend_assets(
     written.append(timeline_path)
 
     users_path = out_dir / "users.json"
-    write_json(str(users_path), build_users(user_stats))
+    write_json(
+        str(users_path),
+        build_users(
+            user_stats,
+            embed_avatars=embed_avatars,
+            avatar_cache_dir=avatar_cache_dir,
+            avatar_size=avatar_size,
+            avatar_timeout=avatar_timeout,
+        ),
+    )
     written.append(users_path)
 
     graph_path = out_dir / "graph_data.json"
@@ -452,6 +482,16 @@ def main() -> None:
         help="Re-run chat_topics_dashscope even if topic files exist",
     )
     ap.add_argument(
+        "--force-labels",
+        action="store_true",
+        help="Re-run topic labeling even if output exists",
+    )
+    ap.add_argument(
+        "--skip-labels",
+        action="store_true",
+        help="Skip topic labeling step",
+    )
+    ap.add_argument(
         "--yes",
         action="store_true",
         help="Run non-interactively (skip confirmations)",
@@ -486,6 +526,28 @@ def main() -> None:
         help="Top-N segments (by message_count) to export for galaxy visualization",
     )
     ap.add_argument(
+        "--embed-avatars",
+        action="store_true",
+        help="Embed QQ avatars as data URLs in users.json",
+    )
+    ap.add_argument(
+        "--avatar-cache-dir",
+        default=None,
+        help="Directory to cache downloaded avatars (default: <out>/avatar_cache)",
+    )
+    ap.add_argument(
+        "--avatar-size",
+        type=int,
+        default=140,
+        help="QQ avatar size for embedding (default: 140)",
+    )
+    ap.add_argument(
+        "--avatar-timeout",
+        type=float,
+        default=5.0,
+        help="Avatar download timeout in seconds (default: 5.0)",
+    )
+    ap.add_argument(
         "--chat-api-key",
         default=os.environ.get("DASHSCOPE_API_KEY", None),
         help="DashScope API key (env DASHSCOPE_API_KEY also respected)",
@@ -508,6 +570,11 @@ def main() -> None:
     out_dir = Path(args.out)
     front_data_dir = Path(args.front_data_dir)
     stopwords_path = Path(args.stopwords_path) if args.stopwords_path else None
+    avatar_cache_dir = (
+        Path(args.avatar_cache_dir)
+        if args.avatar_cache_dir
+        else (out_dir / "avatar_cache" if args.embed_avatars else None)
+    )
 
     print("[0] Planned run with the following settings:")
     print(f"    messages:      {input_path}")
@@ -544,6 +611,20 @@ def main() -> None:
     else:
         print(f"[chat-topics] Reusing existing topics: {segments_path}, {topics_path}")
 
+    # Generate topic labels (LLM)
+    if not args.skip_labels:
+        print("[0.5] Checking/Generating topic labels...")
+        label_args = ["--skip-noise"]
+        if topic_labels_path.exists() and not args.force_labels:
+            label_args.append("--resume")
+        
+        run_topic_labels(
+            topics_path=topics_path,
+            out_path=topic_labels_path,
+            api_key=args.chat_api_key,
+            extra_args=label_args,
+        )
+
     print("[1] Enriching messages (sanitized output)...")
     _, messages_for_enrich = load_messages(str(input_path))
     segments_for_enrich = load_segments(str(segments_path))
@@ -568,6 +649,10 @@ def main() -> None:
         stopwords_path=stopwords_path,
         galaxy_top_segments=args.galaxy_top_segments,
         pre_enriched=enriched_messages,
+        embed_avatars=args.embed_avatars,
+        avatar_cache_dir=avatar_cache_dir,
+        avatar_size=args.avatar_size,
+        avatar_timeout=args.avatar_timeout,
     )
 
     print("[2] Generating user annual summaries...")

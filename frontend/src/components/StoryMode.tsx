@@ -194,6 +194,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                userId={user.user_id} 
                nickname={user.nickname} 
                size={140}
+               avatarDataUrl={user.avatar_data_url}
                className="w-full h-full text-4xl" 
              />
            </motion.div>
@@ -481,6 +482,7 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
                    userId={stats.bestFriend.user_id || 0} 
                    nickname={stats.bestFriend.nickname || ''} 
                    size={140}
+                   avatarDataUrl={stats.bestFriend.avatar_data_url}
                    className="w-full h-full text-5xl" 
                  />
                </motion.div>
@@ -775,13 +777,17 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
               <div className="absolute -top-10 -right-10 w-32 h-32 bg-cyan-500/20 rounded-full blur-2xl"></div>
               <div className="absolute -bottom-10 -left-10 w-32 h-32 bg-purple-500/20 rounded-full blur-2xl"></div>
 
-              <div className="relative z-10 space-y-4 text-left">
+              <div
+                id="summary-content"
+                className="relative z-10 space-y-4 text-left max-h-[70vh] sm:max-h-[75vh] lg:max-h-none overflow-y-auto overscroll-contain pr-2"
+              >
                 <div className="flex items-center gap-4">
                   <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 overflow-hidden flex items-center justify-center">
                     <UserAvatar
                       userId={user.user_id}
                       nickname={user.nickname}
                       size={100}
+                      avatarDataUrl={user.avatar_data_url}
                       className="w-full h-full text-2xl"
                     />
                   </div>
@@ -847,7 +853,31 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
   const handleSaveImage = async () => {
     const element = document.getElementById('summary-card');
     if (element) {
+      const content = element.querySelector('#summary-content') as HTMLElement | null;
+      const previousCardStyles = {
+        maxHeight: element.style.maxHeight,
+        height: element.style.height,
+        overflow: element.style.overflow,
+      };
+      const previousContentStyles = content
+        ? {
+            maxHeight: content.style.maxHeight,
+            height: content.style.height,
+            overflowY: content.style.overflowY,
+            paddingRight: content.style.paddingRight,
+          }
+        : null;
       try {
+        // Expand for capture so the full summary is included in the image.
+        element.style.maxHeight = 'none';
+        element.style.height = 'auto';
+        element.style.overflow = 'visible';
+        if (content) {
+          content.style.maxHeight = 'none';
+          content.style.height = 'auto';
+          content.style.overflowY = 'visible';
+          content.style.paddingRight = '0px';
+        }
         const canvas = await html2canvas(element, {
           backgroundColor: null,
           scale: 2, // Higher resolution
@@ -860,6 +890,16 @@ const StoryMode: React.FC<StoryModeProps> = ({ user, usersMap, timeline, onClose
       } catch (err) {
         console.error('Failed to save image:', err);
         alert('保存图片失败，请尝试手动截图');
+      } finally {
+        element.style.maxHeight = previousCardStyles.maxHeight;
+        element.style.height = previousCardStyles.height;
+        element.style.overflow = previousCardStyles.overflow;
+        if (content && previousContentStyles) {
+          content.style.maxHeight = previousContentStyles.maxHeight;
+          content.style.height = previousContentStyles.height;
+          content.style.overflowY = previousContentStyles.overflowY;
+          content.style.paddingRight = previousContentStyles.paddingRight;
+        }
       }
     }
   };

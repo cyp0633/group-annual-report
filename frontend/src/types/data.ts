@@ -48,6 +48,7 @@ export interface UserStats {
 export interface User {
   user_id: number; // In JSON keys are strings, but we might parse them
   nickname?: string;
+  avatar_data_url?: string;
   stats: UserStats;
 }
 
@@ -113,6 +114,7 @@ export interface UserMap {
     longest_gap_break?: number;
     featured_message_count?: number;
     user_id?: number;
+    avatar_data_url?: string;
   };
 }
 

@@ -6,10 +6,13 @@ Build frontend-ready JSON files from enriched data.
 """
 
 import argparse
+import base64
 import json
 import math
 from pathlib import Path
 from typing import Any, Dict, List
+
+import requests
 
 from .io import (
     ensure_dir,
@@ -48,6 +51,81 @@ def load_enriched_messages(path: str) -> List[Dict[str, Any]]:
             if line.strip():
                 messages.append(json.loads(line))
     return messages
+
+
+def _avatar_content_type_from_suffix(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix == ".png":
+        return "image/png"
+    if suffix in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    if suffix == ".webp":
+        return "image/webp"
+    return "application/octet-stream"
+
+
+def _avatar_suffix_from_content_type(content_type: str) -> str:
+    normalized = content_type.split(";")[0].strip().lower()
+    if normalized == "image/png":
+        return ".png"
+    if normalized in ("image/jpg", "image/jpeg"):
+        return ".jpg"
+    if normalized == "image/webp":
+        return ".webp"
+    return ".img"
+
+
+def _load_cached_avatar(
+    cache_dir: Path,
+    user_id: int,
+    size: int,
+) -> tuple[bytes, str] | None:
+    prefix = f"{user_id}_{size}"
+    for path in cache_dir.glob(f"{prefix}.*"):
+        try:
+            return path.read_bytes(), _avatar_content_type_from_suffix(path)
+        except OSError:
+            continue
+    return None
+
+
+def _fetch_avatar_data_url(
+    user_id: int,
+    size: int,
+    cache_dir: Path | None = None,
+    timeout: float = 5.0,
+) -> str | None:
+    if cache_dir:
+        cached = _load_cached_avatar(cache_dir, user_id, size)
+        if cached:
+            content, content_type = cached
+            encoded = base64.b64encode(content).decode("ascii")
+            return f"data:{content_type};base64,{encoded}"
+
+    url = f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s={size}"
+    try:
+        resp = requests.get(url, timeout=timeout)
+    except requests.RequestException:
+        return None
+
+    if resp.status_code != 200 or not resp.content:
+        return None
+
+    content_type = resp.headers.get("Content-Type", "").split(";")[0].strip().lower()
+    if not content_type.startswith("image/"):
+        content_type = "image/jpeg"
+
+    if cache_dir:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        suffix = _avatar_suffix_from_content_type(content_type)
+        cache_path = cache_dir / f"{user_id}_{size}{suffix}"
+        try:
+            cache_path.write_bytes(resp.content)
+        except OSError:
+            pass
+
+    encoded = base64.b64encode(resp.content).decode("ascii")
+    return f"data:{content_type};base64,{encoded}"
 
 
 def sanitize_enriched_messages_file(
@@ -264,6 +342,10 @@ def build_galaxy_segments(
 
 def build_users(
     user_stats: Dict[int, Dict[str, Any]],
+    embed_avatars: bool = False,
+    avatar_cache_dir: Path | None = None,
+    avatar_size: int = 140,
+    avatar_timeout: float = 5.0,
 ) -> Dict[str, Any]:
     """Build users.json."""
     users = {}
@@ -272,6 +354,15 @@ def build_users(
         users[str(user_id)] = {
             **stats,
         }
+        if embed_avatars:
+            avatar_data_url = _fetch_avatar_data_url(
+                user_id,
+                avatar_size,
+                cache_dir=avatar_cache_dir,
+                timeout=avatar_timeout,
+            )
+            if avatar_data_url:
+                users[str(user_id)]["avatar_data_url"] = avatar_data_url
 
     return users
 
@@ -363,6 +454,28 @@ def main():
         type=int,
         default=400,
         help="Top-N segments (by message_count) to export for galaxy visualization",
+    )
+    ap.add_argument(
+        "--embed-avatars",
+        action="store_true",
+        help="Embed QQ avatars as data URLs in users.json",
+    )
+    ap.add_argument(
+        "--avatar-cache-dir",
+        default=None,
+        help="Directory to cache downloaded avatars (default: <out>/avatar_cache)",
+    )
+    ap.add_argument(
+        "--avatar-size",
+        type=int,
+        default=140,
+        help="QQ avatar size for embedding (default: 140)",
+    )
+    ap.add_argument(
+        "--avatar-timeout",
+        type=float,
+        default=5.0,
+        help="Avatar download timeout in seconds (default: 5.0)",
     )
 
     args = ap.parse_args()
@@ -465,7 +578,19 @@ def main():
     timeline = build_timeline(enriched_topics, segments)
     write_json(f"{args.out}/timeline.json", timeline)
 
-    users = build_users(user_stats)
+    avatar_cache_dir = (
+        Path(args.avatar_cache_dir)
+        if args.avatar_cache_dir
+        else (Path(args.out) / "avatar_cache" if args.embed_avatars else None)
+    )
+
+    users = build_users(
+        user_stats,
+        embed_avatars=args.embed_avatars,
+        avatar_cache_dir=avatar_cache_dir,
+        avatar_size=args.avatar_size,
+        avatar_timeout=args.avatar_timeout,
+    )
     write_json(f"{args.out}/users.json", users)
 
     write_json(f"{args.out}/graph_data.json", graph_data)

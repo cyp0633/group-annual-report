@@ -375,12 +375,14 @@ class DashScopeClient:
         api_key: str, 
         timeout: int = 120, 
         max_retries: int = 8,
-        rate_limiter: Optional[RateLimiter] = None
+        rate_limiter: Optional[RateLimiter] = None,
+        verbose: bool = False
     ):
         self.api_key = api_key
         self.timeout = timeout
         self.max_retries = max_retries
         self.rate_limiter = rate_limiter
+        self.verbose = verbose
 
     def _post_json(self, url: str, payload: dict) -> dict:
         headers = {
@@ -395,16 +397,32 @@ class DashScopeClient:
                 )
                 if resp.status_code == 200:
                     return resp.json()
+                
+                # Handling errors
+                err_msg = f"HTTP {resp.status_code}: {resp.text[:1000]}"
+                if self.verbose:
+                    print(f"[DashScope] Attempt {attempt+1}/{self.max_retries} failed: {err_msg}")
+
                 if resp.status_code in (429, 500, 502, 503, 504):
-                    wait = min(30.0, (2**attempt) + float(np.random.rand()))
+                    # For retryable errors, we capture the error but continue only if we have retries left
+                    last_err = RuntimeError(err_msg) # Capture this as the potential final error
+                    wait = min(60.0, (2**attempt) + float(np.random.rand()) * 2) # Exponential backoff
                     time.sleep(wait)
                     continue
-                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:800]}")
+                
+                # Non-retryable error
+                raise RuntimeError(err_msg)
+            
             except Exception as e:
                 last_err = e
-                wait = min(30.0, (2**attempt) + float(np.random.rand()))
+                if self.verbose:
+                    print(f"[DashScope] Attempt {attempt+1}/{self.max_retries} exception: {e}")
+                wait = min(60.0, (2**attempt) + float(np.random.rand()) * 2)
                 time.sleep(wait)
-        raise RuntimeError(f"DashScope request failed after retries: {last_err}")
+        
+        if last_err is None:
+            last_err = RuntimeError("Unknown error (no exception or HTTP error captured)")
+        raise RuntimeError(f"DashScope request failed after {self.max_retries} retries. Last error: {last_err}")
 
     def embed(
         self,
@@ -531,6 +549,8 @@ def embed_utterances_to_memmap(
     max_chars_per_text: int = 1200,
     dtype: str = "float16",
     max_workers: int = 30,
+    stop_on_error: bool = True,
+    verbose: bool = False,
 ) -> np.memmap:
     """
     Writes (N, dimension) to out_path as memmap. If file exists and size matches, reuse.
@@ -541,47 +561,138 @@ def embed_utterances_to_memmap(
     dt = np.float16 if dtype == "float16" else np.float32
 
     expected_bytes = n * dimension * np.dtype(dt).itemsize
-    if os.path.exists(out_path) and os.path.getsize(out_path) == expected_bytes:
-        return np.memmap(out_path, mode="r+", dtype=dt, shape=(n, dimension))
-
-    vecs = np.memmap(out_path, mode="w+", dtype=dt, shape=(n, dimension))
     
+    # Try to reuse existing file
+    mode = "w+"
+    if os.path.exists(out_path):
+        if os.path.getsize(out_path) == expected_bytes:
+            print(f"[embed-utt] Found existing memmap {out_path}, attempting to resume...")
+            mode = "r+"
+        else:
+            print(f"[embed-utt] Existing file size mismatch. Overwriting {out_path}.")
+
+    vecs = np.memmap(out_path, mode=mode, dtype=dt, shape=(n, dimension))
+    
+    # Check progress
+    start_time = time.time()
+    
+    # We scan for the first "empty" vector to resume from
+    # Heuristic: check norm of vectors. If norm < 1e-6, it's likely empty (since embeddings are normalized)
+    # Checking everything might be slow if large, but faster than re-embedding.
+    # We check in chunks to be efficient.
+    first_empty_index = 0
+    if mode == "r+":
+        # Check in chunks of 1000
+        chunk_check = 1000
+        found_end = False
+        for i in range(0, n, chunk_check):
+            chunk = vecs[i : i + chunk_check]
+            # Simple check: check if the first element of each vector is non-zero (heuristic)
+            # or check norm. 
+            # embeddings are unit length, so sum(abs(v)) should be > 0.
+            sums = np.sum(np.abs(chunk), axis=1)
+            zeros = np.where(sums < 1e-6)[0]
+            if len(zeros) > 0:
+                first_empty_index = i + zeros[0]
+                found_end = True
+                break
+        if not found_end:
+            first_empty_index = n
+        
+        if first_empty_index > 0:
+            print(f"[embed-utt] Resuming from item {first_empty_index}/{n} (skipped {first_empty_index} items)")
+    
+    def vlog(msg: str) -> None:
+        if verbose:
+            print(msg)
+
+    def vlog(msg: str) -> None:
+        if verbose:
+            print(msg)
+
     # Prepare batch indices
+    # Only process batches that contain any empty items
     batch_indices = []
-    for start in range(0, n, batch_size):
+    
+    # Align start to batch boundaries
+    resume_start = (first_empty_index // batch_size) * batch_size
+    
+    for start in range(resume_start, n, batch_size):
         end = min(n, start + batch_size)
         batch_indices.append((start, end))
     
     total_batches = len(batch_indices)
+    if total_batches == 0:
+        print("[embed-utt] All items already embedded.")
+        return vecs
+
+    print(f"[embed-utt] Processing {total_batches} batches (from item {resume_start} to {n})...")
+
     completed = 0
     lock = Lock()
+    batch_id_map = {start: i + 1 for i, (start, _) in enumerate(batch_indices)}
+    stop_event = False
     
     def process_batch(start_end):
         start, end = start_end
+        if stop_event:
+            return start, end
+        batch_id = batch_id_map.get(start, -1)
+        vlog(f"[embed-utt][batch {batch_id}/{total_batches}] start {start}-{end}")
         texts = [
             safe_text(utts[i].text[:max_chars_per_text]) for i in range(start, end)
         ]
+        
+        # Retry loop is inside client.embed
         emb = client.embed(
             texts=texts, model=model, dimension=dimension
         )  # float32 normalized
+        
         with lock:
             vecs[start:end, :] = emb.astype(dt, copy=False)
-            vecs.flush()
+            # Flush periodically to save progress
             nonlocal completed
             completed += 1
-            if completed % 20 == 0 or completed == total_batches:
-                print(f"[embed-utt] {completed}/{total_batches} batches ({end if completed == total_batches else '...'}/{n} items)")
+            if completed % 20 == 0:
+                vecs.flush()
+                print(f"[embed-utt] {completed}/{total_batches} batches done...")
+            elif completed == total_batches:
+                vecs.flush()
+                print(f"[embed-utt] {completed}/{total_batches} batches done (Finished).")
         return start, end
     
     # Process batches concurrently
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [executor.submit(process_batch, bi) for bi in batch_indices]
-        for future in as_completed(futures):
+        batch_iter = iter(batch_indices)
+        futures: Dict[Any, Tuple[int, int]] = {}
+
+        def submit_next() -> None:
             try:
-                future.result()
+                bi = next(batch_iter)
+            except StopIteration:
+                return
+            fut = executor.submit(process_batch, bi)
+            futures[fut] = bi
+
+        for _ in range(min(max_workers, total_batches)):
+            submit_next()
+
+        while futures:
+            done = next(as_completed(futures))
+            start, end = futures.pop(done)
+            try:
+                done.result()
             except Exception as e:
-                print(f"Error processing batch: {e}")
-                raise
+                print(f"[embed-utt] Error processing batch {start}-{end}: {e}")
+                if stop_on_error:
+                    stop_event = True
+                    for pending in futures:
+                        pending.cancel()
+                    print("[embed-utt] Early stop triggered; canceled pending batches.")
+                    raise
+            if stop_event:
+                break
+            submit_next()
 
     return vecs
 
@@ -987,6 +1098,8 @@ def embed_segments(
     max_chars: int = 1200,
     force_recompute: bool = False,
     max_workers: int = 30,
+    stop_on_error: bool = True,
+    verbose: bool = False,
 ) -> np.ndarray:
     """
     计算每个 segment 的 embedding，并缓存到 .npy，避免重复花钱/花时间。
@@ -1006,6 +1119,10 @@ def embed_segments(
         build_segment_text(utts, s.utter_idx, max_chars=max_chars) for s in segs
     ]
 
+    def vlog(msg: str) -> None:
+        if verbose:
+            print(msg)
+
     # Prepare batch indices
     batch_indices = []
     for start in range(0, len(seg_texts), batch_size):
@@ -1016,9 +1133,15 @@ def embed_segments(
     vecs_dict = {}  # Store results by batch index
     completed = 0
     lock = Lock()
+    batch_id_map = {start: i + 1 for i, (start, _) in enumerate(batch_indices)}
+    stop_event = False
     
     def process_batch(start_end):
         start, end = start_end
+        if stop_event:
+            return start, end
+        batch_id = batch_id_map.get(start, -1)
+        vlog(f"[embed-seg][batch {batch_id}/{total_batches}] start {start}-{end}")
         chunk = seg_texts[start:end]
         emb = client.embed(chunk, model=model, dimension=dimension)
         with lock:
@@ -1031,13 +1154,36 @@ def embed_segments(
     
     # Process batches concurrently
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [executor.submit(process_batch, bi) for bi in batch_indices]
-        for future in as_completed(futures):
+        batch_iter = iter(batch_indices)
+        futures: Dict[Any, Tuple[int, int]] = {}
+
+        def submit_next() -> None:
             try:
-                future.result()
+                bi = next(batch_iter)
+            except StopIteration:
+                return
+            fut = executor.submit(process_batch, bi)
+            futures[fut] = bi
+
+        for _ in range(min(max_workers, total_batches)):
+            submit_next()
+
+        while futures:
+            done = next(as_completed(futures))
+            start, end = futures.pop(done)
+            try:
+                done.result()
             except Exception as e:
-                print(f"Error processing batch: {e}")
-                raise
+                print(f"[embed-seg] Error processing batch {start}-{end}: {e}")
+                if stop_on_error:
+                    stop_event = True
+                    for pending in futures:
+                        pending.cancel()
+                    print("[embed-seg] Early stop triggered; canceled pending batches.")
+                    raise
+            if stop_event:
+                break
+            submit_next()
     
     # Reconstruct vectors in order
     vecs: List[np.ndarray] = []
@@ -2282,6 +2428,7 @@ def generate_topic_labels(
     max_samples_per_topic: int = 8,
     enable_quality_check: bool = True,
     max_retries: int = 1,
+    infinite_rate_limit_retry: bool = True,
 ) -> Dict[int, Dict[str, str]]:
     """
     使用 LLM 为每个 topic 生成标题和摘要（并发调用 + RPM/TPM 限流）。
@@ -2319,6 +2466,13 @@ def generate_topic_labels(
     llm_rate_limiter = RateLimiter(rpm=int(llm_rpm), tpm=int(llm_tpm), window_seconds=60)
     topic_labels: Dict[int, Dict[str, str]] = {}
     print_lock = Lock()
+
+    def is_rate_limit_error(err: Exception) -> bool:
+        name = err.__class__.__name__.lower()
+        msg = str(err).lower()
+        if "ratelimit" in name or "rate limit" in msg or "429" in msg:
+            return True
+        return False
 
     def label_one_topic(tid: int) -> Tuple[int, Dict[str, str]]:
         # 改进的采样策略：时间锚点 + 中心代表 + 多样代表
@@ -2420,7 +2574,9 @@ def generate_topic_labels(
             coherence = 1.0
 
         last_err: Optional[Exception] = None
-        for attempt in range(max(1, int(max_retries) + 1)):
+        attempt = 0
+        rate_limit_hits = 0
+        while True:
             try:
                 temp = 0.3 if attempt == 0 else max(0.1, 0.3 - attempt * 0.1)
                 messages = [
@@ -2457,9 +2613,10 @@ def generate_topic_labels(
                         title, summary, keywords, topic_span_days, coherence
                     )
                     if not is_good and attempt < int(max_retries):
+                        attempt += 1
                         with print_lock:
                             print(
-                                f"  Topic {tid}: [重试 {attempt + 1}/{max_retries}] {reason}"
+                                f"  Topic {tid}: [重试 {attempt}/{max_retries}] {reason}"
                             )
                         continue
                     if not is_good:
@@ -2473,17 +2630,27 @@ def generate_topic_labels(
             except json.JSONDecodeError as e:
                 last_err = e
                 if attempt < int(max_retries):
+                    attempt += 1
                     with print_lock:
-                        print(f"  Topic {tid}: [JSON解析失败，重试]")
+                        print(f"  Topic {tid}: [JSON解析失败，重试 {attempt}/{max_retries}]")
                     continue
             except Exception as e:
+                if infinite_rate_limit_retry and is_rate_limit_error(e):
+                    rate_limit_hits += 1
+                    wait = min(120.0, (2 ** min(rate_limit_hits, 6)) + float(np.random.rand()) * 2)
+                    with print_lock:
+                        print(f"  Topic {tid}: [rate-limit] sleep {wait:.1f}s then retry")
+                    time.sleep(wait)
+                    continue
                 last_err = e
                 if attempt < int(max_retries):
+                    attempt += 1
                     with print_lock:
                         print(
-                            f"  Topic {tid}: [重试 {attempt + 1}/{max_retries}] API错误: {e}"
+                            f"  Topic {tid}: [重试 {attempt}/{max_retries}] API错误: {e}"
                         )
                     continue
+            break
 
         with print_lock:
             print(f"  Topic {tid}: [ERROR] {last_err}")
@@ -2834,6 +3001,20 @@ def main(argv: Optional[List[str]] = None):
     ap.add_argument("--label-max-tokens", type=int, default=256, help="LLM每次输出max_tokens(用于控TPM)")
     ap.add_argument("--label-retries", type=int, default=1, help="LLM失败/质量重试次数")
     ap.add_argument("--no-label-quality-check", action="store_true", help="禁用title/summary质量检查")
+    ap.add_argument(
+        "--no-label-infinite-rate-limit-retry",
+        action="store_true",
+        help="Disable infinite retries on LLM rate-limit errors (default: keep retrying)",
+    )
+
+    # Debugging / Limits
+    ap.add_argument("--limit", type=int, help="Limit number of utterances to process (for testing)")
+    ap.add_argument("--verbose", action="store_true", help="Enable verbose logging")
+    ap.add_argument(
+        "--no-early-stop",
+        action="store_true",
+        help="Do not stop on the first embedding error (continue remaining batches)",
+    )
 
     args = ap.parse_args(argv)
 
@@ -2851,11 +3032,17 @@ def main(argv: Optional[List[str]] = None):
     print(f"[2] seq lookup size={len(seq_to_text)}")
 
     utts = build_utterances(messages, seq_to_text, merge_seconds=args.merge_seconds)
-    print(f"[3] utterances={len(utts)}")
+    utts = build_utterances(messages, seq_to_text, merge_seconds=args.merge_seconds)
+    if args.limit and args.limit > 0:
+        print(f"[3] Limiting utterances to {args.limit} (of {len(utts)})")
+        utts = utts[:args.limit]
+    else:
+        print(f"[3] utterances={len(utts)}")
 
     # Create rate limiter: RPM=1800, TPM=1.2M
     rate_limiter = RateLimiter(rpm=1800, tpm=1200000, window_seconds=60)
-    client = DashScopeClient(api_key=args.api_key, rate_limiter=rate_limiter)
+    client = DashScopeClient(api_key=args.api_key, rate_limiter=rate_limiter, verbose=args.verbose)
+    stop_on_error = not args.no_early_stop
 
     # 1) utterances embedding -> memmap
     mm_path = os.path.join(
@@ -2870,6 +3057,8 @@ def main(argv: Optional[List[str]] = None):
         batch_size=args.embed_batch,
         max_chars_per_text=args.embed_max_chars,
         dtype=args.embed_dtype,
+        stop_on_error=stop_on_error,
+        verbose=args.verbose,
     )
     print(f"[4] utterance vectors memmap: {mm_path} shape={utt_vecs_mm.shape}")
 
@@ -2914,6 +3103,8 @@ def main(argv: Optional[List[str]] = None):
         batch_size=min(args.embed_batch, 10),
         max_chars=args.seg_embed_max_chars,
         force_recompute=args.recompute_seg_emb,
+        stop_on_error=stop_on_error,
+        verbose=args.verbose,
     )
     print(f"[6] segment vectors: {seg_vecs.shape} cache={seg_cache}")
 
@@ -3088,6 +3279,7 @@ def main(argv: Optional[List[str]] = None):
     # 9) topic labeling (默认启用)
     topic_labels = None
     if not args.no_labels:
+        infinite_rate_limit_retry = not args.no_label_infinite_rate_limit_retry
         topic_labels = generate_topic_labels(
             segs=segs,
             labels=labels,
@@ -3103,6 +3295,7 @@ def main(argv: Optional[List[str]] = None):
             llm_max_tokens=args.label_max_tokens,
             enable_quality_check=(not args.no_label_quality_check),
             max_retries=args.label_retries,
+            infinite_rate_limit_retry=infinite_rate_limit_retry,
         )
         print(f"[9] generated labels for {len(topic_labels)} topics")
 

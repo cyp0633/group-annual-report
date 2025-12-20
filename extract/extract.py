@@ -160,7 +160,22 @@ def parse_multi_msg_application(app_message_str):
     }
 
 
-def parse_featured_notice(raw_notice, nickname_to_qq):
+def _strip_message_suffix(text):
+    if not text:
+        return None
+    if text.endswith("的消息"):
+        return text[: -len("的消息")]
+    return text
+
+
+def _extract_seq_from_notice_url(value):
+    if not value:
+        return None
+    match = re.search(r"(?:msgSeq|seq)=([0-9]+)", str(value))
+    return int(match.group(1)) if match else None
+
+
+def parse_featured_notice(raw_notice, nickname_to_qq, seq_to_sender=None):
     """从系统提示中提取精华消息设置事件"""
     if not raw_notice:
         return None
@@ -174,6 +189,7 @@ def parse_featured_notice(raw_notice, nickname_to_qq):
 
     target_nickname = None
     target_seq = None
+    target_label = None
 
     if isinstance(notice_json, dict):
         items = notice_json.get("items") or []
@@ -188,8 +204,16 @@ def parse_featured_notice(raw_notice, nickname_to_qq):
             if isinstance(param, dict):
                 if not target_seq and param.get("seq"):
                     target_seq = param.get("seq")
-            if not target_nickname and item.get("type") == "url" and txt:
-                target_nickname = str(txt)
+                    if txt:
+                        target_label = str(txt)
+            if not target_seq:
+                target_seq = _extract_seq_from_notice_url(item.get("jp"))
+            if not target_seq:
+                target_seq = _extract_seq_from_notice_url(item.get("url"))
+            if not target_label and txt and target_seq:
+                target_label = str(txt)
+            if not target_nickname and item.get("type") == "qq":
+                target_nickname = item.get("nm")
         text_concat = "".join(texts)
     else:
         text_concat = str(raw_notice)
@@ -197,10 +221,33 @@ def parse_featured_notice(raw_notice, nickname_to_qq):
     if "精华消息" not in text_concat:
         return None
 
+    if not target_nickname and target_label:
+        candidate = _strip_message_suffix(target_label)
+        if candidate and candidate not in ("你", "你的", "我"):
+            target_nickname = candidate
+
     target_qq = nickname_to_qq.get(target_nickname) if target_nickname else None
 
-    if target_nickname and not target_qq:
-        print(f"Warning: QQ not found for nickname '{target_nickname}' in featured message notice")
+    if not target_qq and target_seq and seq_to_sender:
+        sender_info = seq_to_sender.get(int(target_seq))
+        if sender_info:
+            target_nickname = target_nickname or sender_info.get("nickname")
+            target_qq = sender_info.get("qq")
+
+    if target_nickname and not target_qq and not (target_seq and seq_to_sender):
+        print(
+            f"Warning: QQ not found for nickname '{target_nickname}' in featured message notice"
+        )
+
+    if not target_nickname and not target_qq and not target_seq:
+        if isinstance(notice_json, dict):
+            notice_repr = json.dumps(notice_json, ensure_ascii=False)
+        else:
+            notice_repr = str(raw_notice)
+        print(
+            "Warning: featured message notice missing target info; "
+            f"text='{text_concat}', raw={notice_repr}"
+        )
 
     return {
         "type": "featured_message",
@@ -451,8 +498,9 @@ def fetch_messages(
         cursor.execute(query, params)
         results = cursor.fetchall()
 
-        # First pass: build nickname to QQ mapping
+        # First pass: build nickname to QQ mapping and seq -> sender mapping
         nickname_to_qq = {}
+        seq_to_sender = {}
         for (
             timestamp,
             sender_qq,
@@ -465,8 +513,14 @@ def fetch_messages(
             if sender_nickname and sender_qq:
                 # Store mapping, keeping the most recent QQ for each nickname if duplicates exist
                 nickname_to_qq[sender_nickname] = sender_qq
+            if msg_seq and sender_qq:
+                seq_to_sender[int(msg_seq)] = {
+                    "qq": sender_qq,
+                    "nickname": sender_nickname,
+                }
 
         all_messages = []
+        seen_featured_seq = set()
         for (
             timestamp,
             sender_qq,
@@ -564,7 +618,7 @@ def fetch_messages(
                             notice = single_msg.noticeInfo or single_msg.noticeInfo2
                             if parse_system:
                                 featured_info = parse_featured_notice(
-                                    notice, nickname_to_qq
+                                    notice, nickname_to_qq, seq_to_sender
                                 )
                                 withdraw_info = parse_withdraw_notice(
                                     notice, nickname_to_qq
@@ -697,6 +751,16 @@ def fetch_messages(
 
                     if skip_message:
                         continue
+
+                    if (
+                        primary_type == "system"
+                        and content_data.get("system", {}).get("type") == "featured_message"
+                    ):
+                        featured_seq = content_data["system"].get("target_seq")
+                        if featured_seq:
+                            if featured_seq in seen_featured_seq:
+                                continue
+                            seen_featured_seq.add(featured_seq)
 
                     msg_data["content"] = full_content
                     msg_data["msg_type"] = primary_type

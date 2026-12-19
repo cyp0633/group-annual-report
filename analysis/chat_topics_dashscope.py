@@ -4,7 +4,7 @@
 """
 chat_topics_dashscope.py
 
-从 QQ 群聊 JSON（group_id + messages 数组）做：
+从 QQ 群聊记录（ChatLab JSONL，或 extract.py 导出的 messages.json）做：
 1) 合并连发 -> utterances
 2) 用 DashScope text-embedding-v4 对 utterances 向量化（落盘 memmap，支持断点复用）
 3) 时间硬边界 + 语义软边界 -> 切成 segments
@@ -22,6 +22,7 @@ chat_topics_dashscope.py
 from __future__ import annotations
 import os
 import re
+import sys
 import json
 import time
 import argparse
@@ -29,12 +30,17 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from threading import Lock
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import requests
 from openai import OpenAI
+
+if not __package__:  # run as a script: python analysis/chat_topics_dashscope.py
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from analysis.pipeline.io import load_messages
 
 
 # ----------------------------
@@ -69,7 +75,7 @@ _re_role_tag = re.compile(r"【[^】]{1,10}】")  # 【发言】【引用】【�
 _re_ops_tags = re.compile(
     r"^(?:"
     r"<图片>|"
-    r"<表情>|"
+    r"<表情(?:: [^>]*)?>|"  # 匹配 <表情> 或 <表情: 捂脸>
     r"<语音(?: \d+s)?>|"  # 匹配 <语音> 或 <语音 12s>
     r"<提示: .*?>"        # 匹配 <提示: ...>
     r")$"
@@ -194,12 +200,6 @@ class Segment:
 # ----------------------------
 # IO
 # ----------------------------
-def load_messages(path: str) -> Tuple[int, List[Dict[str, Any]]]:
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    return int(data.get("group_id", -1)), list(data.get("messages", []))
-
-
 def build_seq_lookup(messages: List[Dict[str, Any]]) -> Dict[int, str]:
     seq_to_text: Dict[int, str] = {}
     for m in messages:
@@ -2762,7 +2762,8 @@ def main(argv: Optional[List[str]] = None):
     Entry point (CLI-compatible). Accepts optional argv for programmatic use.
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input", required=True, help="path to chat json")
+    ap.add_argument("--input", required=True, help="path to a ChatLab JSONL export or messages.json")
+    ap.add_argument("--year", type=int, default=None, help="only use messages sent in this year")
     ap.add_argument("--out", default="out_topics", help="output directory")
 
     # DashScope
@@ -3025,7 +3026,7 @@ def main(argv: Optional[List[str]] = None):
 
     os.makedirs(args.out, exist_ok=True)
 
-    group_id, messages = load_messages(args.input)
+    group_id, messages = load_messages(args.input, year=args.year)
     print(f"[1] loaded group_id={group_id}, messages={len(messages)}")
 
     seq_to_text = build_seq_lookup(messages)
@@ -3320,15 +3321,17 @@ def run_chat_topics(
     out_dir: str,
     api_key: Optional[str] = None,
     extra_args: Optional[List[str]] = None,
+    year: Optional[int] = None,
 ) -> None:
     """
     Programmatic runner that mirrors the CLI behavior.
 
     Args:
-        input_path: path to messages.json
+        input_path: path to a ChatLab JSONL export or messages.json
         out_dir: directory to write outputs
         api_key: optional DashScope API key (falls back to env)
         extra_args: additional CLI-style arguments to forward
+        year: only use messages sent in this year
     """
     argv: List[str] = [
         "--input",
@@ -3338,6 +3341,8 @@ def run_chat_topics(
     ]
     if api_key:
         argv += ["--api-key", api_key]
+    if year is not None:
+        argv += ["--year", str(year)]
     if extra_args:
         argv += list(extra_args)
     main(argv)

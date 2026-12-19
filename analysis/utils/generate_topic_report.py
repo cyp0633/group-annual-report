@@ -7,18 +7,14 @@ import os
 import random
 import argparse
 import glob
+import sys
 from datetime import datetime
+from pathlib import Path
 
-MESSAGES_FILE = 'messages.json'
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from analysis.pipeline.io import load_messages
+
 DEFAULT_TARGET_SIZE = 64 * 1024  # 64KB
-
-def load_messages():
-    if not os.path.exists(MESSAGES_FILE):
-        print(f"Error: {MESSAGES_FILE} not found.")
-        return []
-    with open(MESSAGES_FILE, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-    return data.get('messages', [])
 
 def get_messages_in_range(all_msgs, start_ts, end_ts):
     # Optimizable, but linear scan is acceptable for this scale
@@ -35,6 +31,8 @@ def format_message(msg):
 def main():
     parser = argparse.ArgumentParser(description="Generate a sampling report for chat topic clustering results.")
     parser.add_argument('dirs', nargs='*', help="List of directories to compare. Defaults to all 'out_topics*' directories except 'bak'.")
+    parser.add_argument('--input', default='messages.json', help="Path to a ChatLab JSONL export or messages.json.")
+    parser.add_argument('--year', type=int, default=None, help="Only use messages sent in this year.")
     parser.add_argument('--limit', type=int, default=DEFAULT_TARGET_SIZE, help="Total report size limit in bytes.")
     parser.add_argument('--output', type=str, default="topic_sampling_report.md", help="Output filename.")
     args = parser.parse_args()
@@ -53,7 +51,10 @@ def main():
 
     print(f"Processing directories: {target_dirs}")
     
-    msgs = load_messages()
+    if not os.path.exists(args.input):
+        print(f"Error: {args.input} not found.")
+        return
+    _, msgs = load_messages(args.input, year=args.year)
     if not msgs:
         return
 

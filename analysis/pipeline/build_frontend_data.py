@@ -16,6 +16,7 @@ import requests
 
 from .io import (
     ensure_dir,
+    is_withdrawn,
     load_messages,
     load_segments,
     load_topic_stats,
@@ -184,7 +185,7 @@ def build_meta(
     users = set(m.get("sender_qq") for m in messages if m.get("sender_qq"))
 
     # Count withdrawn messages
-    withdrawn_count = sum(1 for m in messages if m.get("withdrawn_after") is not None)
+    withdrawn_count = sum(1 for m in messages if is_withdrawn(m))
 
     return {
         "group_id": group_id,
@@ -386,7 +387,13 @@ def main():
     ap.add_argument(
         "--input",
         default="messages.json",
-        help="Path to messages.json",
+        help="Path to a ChatLab JSONL export or messages.json",
+    )
+    ap.add_argument(
+        "--year",
+        type=int,
+        default=None,
+        help="Only use messages sent in this year (default: all messages)",
     )
     ap.add_argument(
         "--enriched",
@@ -481,7 +488,7 @@ def main():
     args = ap.parse_args()
 
     print("[1] Loading data...")
-    group_id, messages = load_messages(args.input)
+    group_id, messages = load_messages(args.input, year=args.year)
     segments = load_segments(args.segments)
     topic_stats = load_topic_stats(args.topics)
 

@@ -162,7 +162,13 @@ def main():
     ap.add_argument(
         "--input",
         required=True,
-        help="Path to messages.json",
+        help="Path to a ChatLab JSONL export or messages.json",
+    )
+    ap.add_argument(
+        "--year",
+        type=int,
+        default=None,
+        help="Only use messages sent in this year (default: all messages)",
     )
     ap.add_argument(
         "--segments",
@@ -178,7 +184,7 @@ def main():
     args = ap.parse_args()
 
     print(f"[1] Loading messages from {args.input}")
-    group_id, messages = load_messages(args.input)
+    group_id, messages = load_messages(args.input, year=args.year)
     print(f"    Group ID: {group_id}, Messages: {len(messages)}")
 
     print(f"[2] Loading segments from {args.segments}")

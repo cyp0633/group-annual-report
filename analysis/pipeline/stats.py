@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Tuple
 import re
 from urllib.parse import urlsplit
 
-from .io import parse_ts
+from .io import is_withdrawn, parse_ts
 
 
 # Count message length in a mixed-language context: CJK by character, Latin by word
@@ -197,7 +197,7 @@ def compute_user_stats(
         stats["message_count"] += 1
         stats["messages"].append(msg)
 
-        if msg.get("withdrawn_after") is not None:
+        if is_withdrawn(msg):
             stats["withdrawn"] += 1
 
         topic_id = msg.get("topic_id")

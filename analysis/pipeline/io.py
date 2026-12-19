@@ -8,7 +8,9 @@ IO utilities for loading messages, segments, and topic stats.
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from .chatlab import is_chatlab_file, load_chatlab
 
 
 def parse_ts(ts: str) -> datetime:
@@ -16,11 +18,36 @@ def parse_ts(ts: str) -> datetime:
     return datetime.fromisoformat(ts)  # "YYYY-mm-dd HH:MM:SS"
 
 
-def load_messages(path: str) -> Tuple[int, List[Dict[str, Any]]]:
-    """Load messages from JSON file."""
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    return int(data.get("group_id", -1)), list(data.get("messages", []))
+def load_messages(
+    path: str,
+    year: Optional[int] = None,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    """
+    Load messages from a ChatLab JSONL export or a messages.json of extract/extract.py.
+
+    With `year`, only messages sent in that year are returned.
+    """
+    if is_chatlab_file(path):
+        group_id, messages = load_chatlab(path, year=year)
+    else:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        group_id = int(data.get("group_id", -1))
+        messages = list(data.get("messages", []))
+        if year is not None:
+            messages = [m for m in messages if str(m.get("timestamp", "")).startswith(f"{year}-")]
+
+    years = sorted({str(m["timestamp"])[:4] for m in messages if m.get("timestamp")})
+    if year is not None and not messages:
+        raise ValueError(f"No messages from {year} in {path}")
+    if len(years) > 1:
+        print(f"[warn] {path} spans {years[0]}-{years[-1]}; use --year to limit the report to one year")
+    return group_id, messages
+
+
+def is_withdrawn(msg: Dict[str, Any]) -> bool:
+    """True if the message was withdrawn, whether or not the time it took is known."""
+    return bool(msg.get("withdrawn")) or msg.get("withdrawn_after") is not None
 
 
 def load_segments(path: str) -> List[Dict[str, Any]]:

@@ -25,8 +25,10 @@ HARD_CHAR_LIMIT = 360  # overflow threshold that triggers regeneration/trim
 # Allow running as a script (uv run ./analysis/pipeline/user_summaries.py ...)
 if __package__ is None:  # pragma: no cover - script mode
     sys.path.append(str(Path(__file__).resolve().parent.parent))
+    from pipeline.io import load_messages
     from pipeline.llm_client import LLMClient
 else:
+    from .io import load_messages
     from .llm_client import LLMClient
 
 def build_system_prompt(soft_limit: int, hard_limit: int, is_retry: bool = False) -> str:
@@ -822,6 +824,7 @@ def run_user_summaries(
     reasoning_effort: Optional[str] = None,
     reasoning_max_tokens: Optional[int] = None,
     messages_path: Optional[str] = None,
+    year: Optional[int] = None,
     max_input_tokens: int = 100_000,
     max_topics: int = 30,
     max_samples_per_topic: int = 12,
@@ -892,12 +895,14 @@ def run_user_summaries(
         default_messages = Path("messages_12mo.json")
         messages_file = default_messages if default_messages.exists() else Path("messages.json")
 
-    messages_data = load_json(messages_file)
-    if isinstance(messages_data, dict):
-        for msg in messages_data.get("messages", []) or []:
+    if messages_file.exists():
+        _, messages = load_messages(str(messages_file), year=year)
+        for msg in messages:
             seq = msg.get("seq")
             if seq is not None:
                 messages_by_seq[int(seq)] = msg
+    else:
+        print(f"[warn] {messages_file} not found; summaries will not include message samples")
 
     topic_messages_map, seq_to_topic = build_topic_message_index(
         enriched_messages,
@@ -1052,7 +1057,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--messages",
         default=None,
-        help="Path to original messages JSON (e.g., messages_12mo.json)",
+        help="Path to the original messages (ChatLab JSONL export or messages.json)",
+    )
+    parser.add_argument(
+        "--year",
+        type=int,
+        default=None,
+        help="Only use messages sent in this year (default: all messages)",
     )
     parser.add_argument(
         "--max-input-tokens",
@@ -1103,6 +1114,7 @@ if __name__ == "__main__":
         reasoning_effort=args.reasoning_effort,
         reasoning_max_tokens=args.reasoning_max_tokens,
         messages_path=args.messages,
+        year=args.year,
         max_input_tokens=args.max_input_tokens,
         max_topics=args.max_topics,
         max_samples_per_topic=args.max_samples_per_topic,

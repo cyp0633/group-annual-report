@@ -29,7 +29,14 @@
 - **Node.js/Bun**: 推荐使用 [Bun](https://bun.sh/) 以获得最佳性能
 - **LLM API Key**: 推荐使用 DashScope (阿里云百炼) 或 OpenAI 兼容接口
 
-### 2. 数据库提取
+### 2. 准备聊天记录
+
+流水线支持两种输入，会自动识别：
+
+- **ChatLab JSONL**（`qq-chat-jsonl` 导出）：无需转换，直接用 `--input` 指定文件。
+- **messages.json**：用下面的脚本从数据库提取。
+
+#### 从数据库提取 messages.json
 
 解密该特定聊天软件数据库的方法请自行寻找。在已经解密的数据库中，编译 Protobuf 定义，运行提取脚本：
 
@@ -51,9 +58,14 @@ python extract.py # 需要根据脚本提示配置数据库路径
 # 设置 API Key (以 DashScope 为例)
 export DASHSCOPE_API_KEY="your_api_key_here"
 
-# 运行流水线
+# 运行流水线（默认读取 messages.json）
 python -m analysis.run_pipeline
+
+# 使用 ChatLab JSONL，并只统计某一年
+python -m analysis.run_pipeline --input chat.jsonl --year 2026
 ```
+
+导出文件通常包含多年的记录，不加 `--year` 会统计全部年份。
 
 该脚本会自动执行：
 - 话题聚类（Topic Clustering）
@@ -73,6 +85,7 @@ bun run dev
 ## 项目结构
 
 - `extract/`: 原始消息提取脚本。
+- `analysis/pipeline/chatlab.py`: ChatLab JSONL 输入适配层。
 - `analysis/`: 核心分析逻辑，包括话题聚类、指标计算和数据流水线。
 - `frontend/`: 基于 React 的可视化报表源代码。
 - `analysis/pipeline/`: 具体的分析步骤实现。

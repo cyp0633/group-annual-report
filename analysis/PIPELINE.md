@@ -23,14 +23,33 @@ uv run -m analysis.run_pipeline
 
 # 非交互/CI 场景
 uv run -m analysis.run_pipeline --yes
+
+# 使用 ChatLab JSONL，并只统计 2026 年
+uv run -m analysis.run_pipeline --input chat.jsonl --year 2026
 ```
 
 要点：
 - 若缺失 `analysis/out_topics/segments_with_topics.json` / `topic_stats.json`，会自动调用 `chat_topics_dashscope.py` 先生成（需要 `DASHSCOPE_API_KEY`）。
+- 换了输入文件或 `--year` 后，必须加 `--force-topics --force-labels`（或换一组输出目录），否则会沿用上一次的话题结果。
 - 想强制重跑话题聚类可加 `--force-topics`；支持通过 `--chat-extra-args ...` 透传高级参数到 `chat_topics_dashscope.py`。
 - 如果存在 `analysis/out_frontend/enriched_messages.jsonl` 会复用，可加 `--force-enrich` 重新生成。
 - 生成的前端文件仍保存在 `analysis/out_frontend/`，同时会复制到 `frontend/public/data/`。
 - 可用 `--front-data-dir` 指定前端数据目录，其他参数（如关键词阈值）与 `build_frontend_data` 一致。
+
+## 输入格式
+
+所有接受聊天记录的命令都支持以下两种格式（自动识别），并支持用 `--year` 只取某一年：
+
+- `messages.json`：`extract/extract.py` 的输出。
+- ChatLab JSONL（`qq-chat-jsonl` 导出）：由 `analysis/pipeline/chatlab.py` 转成与 `messages.json` 相同的消息结构。
+
+ChatLab JSONL 的转换规则：
+
+- `content` 只包含发送者输入的文字和 `<图片>`、`<表情: 捂脸>` 这类占位符。图片文件名、图片描述（`altText`）和 OCR 文字不会写入，避免污染词云、关键词和向量。
+- 语音转写沿用旧格式，写成 `<语音 21s: 转写文字>`。
+- 系统提示、戳一戳等事件的 `sender_qq` 为 0，`content` 为空，原文保存在 `content_data.system`；它们不带 `seq`，因为导出文件中它们与相邻的真实消息共用同一个 `seq`。
+- 撤回：导出文件同时保留了原消息和撤回记录时，只算一条消息。`withdrawn` 表示已撤回；只有存在对应的撤回提示时才有 `withdrawn_after`（秒）。
+- 时间统一按北京时间处理。
 
 ## 前置条件
 

@@ -93,6 +93,7 @@ def run_chat_topics(
     out_dir: Path,
     api_key: str | None,
     extra_args: Sequence[str] | None = None,
+    year: int | None = None,
 ) -> None:
     """Run chat_topics_dashscope via module (no subprocess)."""
     argv = list(extra_args) if extra_args else None
@@ -101,6 +102,7 @@ def run_chat_topics(
         out_dir=str(out_dir),
         api_key=api_key,
         extra_args=argv,
+        year=year,
     )
 
 
@@ -161,10 +163,11 @@ def build_frontend_assets(
     avatar_cache_dir: Path | None = None,
     avatar_size: int = 140,
     avatar_timeout: float = 5.0,
+    year: int | None = None,
 ) -> List[Path]:
     """Run the same steps as build_frontend_data.main and return written files."""
     print("[2] Loading data for frontend build...")
-    group_id, messages = load_messages(str(input_path))
+    group_id, messages = load_messages(str(input_path), year=year)
     enriched_messages = pre_enriched if pre_enriched is not None else load_enriched_messages(str(enriched_path))
     segments = load_segments(str(segments_path))
     topic_stats = load_topic_stats(str(topics_path))
@@ -435,7 +438,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description="Run analysis pipeline with defaults and copy outputs to frontend/public/data",
     )
-    ap.add_argument("--input", default="messages.json", help="Path to messages.json")
+    ap.add_argument(
+        "--input",
+        default="messages.json",
+        help="Path to a ChatLab JSONL export or messages.json",
+    )
+    ap.add_argument(
+        "--year",
+        type=int,
+        default=None,
+        help="Only use messages sent in this year (default: all messages)",
+    )
     ap.add_argument(
         "--topics-out-dir",
         default="analysis/out_topics",
@@ -578,6 +591,7 @@ def main() -> None:
 
     print("[0] Planned run with the following settings:")
     print(f"    messages:      {input_path}")
+    print(f"    year:          {args.year or 'all'}")
     print(f"    topics out:    {topics_out_dir}")
     print(f"    segments:      {segments_path}")
     print(f"    topics:        {topics_path}")
@@ -592,7 +606,7 @@ def main() -> None:
 
     # Basic existence checks (messages only); topics/segments handled below
     if not input_path.exists():
-        raise FileNotFoundError(f"Missing required messages.json: {input_path}")
+        raise FileNotFoundError(f"Missing required messages file: {input_path}")
 
     # Ensure topics/segments exist, otherwise run chat_topics_dashscope
     topics_ready = segments_path.exists() and topics_path.exists()
@@ -604,6 +618,7 @@ def main() -> None:
             out_dir=topics_out_dir,
             api_key=args.chat_api_key,
             extra_args=args.chat_extra_args,
+            year=args.year,
         )
         segments_path = topics_out_dir / "segments_with_topics.json"
         topics_path = topics_out_dir / "topic_stats.json"
@@ -626,7 +641,7 @@ def main() -> None:
         )
 
     print("[1] Enriching messages (sanitized output)...")
-    _, messages_for_enrich = load_messages(str(input_path))
+    _, messages_for_enrich = load_messages(str(input_path), year=args.year)
     segments_for_enrich = load_segments(str(segments_path))
     enriched_messages, stats = enrich_messages_with_data(
         messages_for_enrich,
@@ -653,10 +668,16 @@ def main() -> None:
         avatar_cache_dir=avatar_cache_dir,
         avatar_size=args.avatar_size,
         avatar_timeout=args.avatar_timeout,
+        year=args.year,
     )
 
     print("[2] Generating user annual summaries...")
-    run_user_summaries(str(out_dir), api_key=args.chat_api_key)
+    run_user_summaries(
+        str(out_dir),
+        api_key=args.chat_api_key,
+        messages_path=str(input_path),
+        year=args.year,
+    )
 
     print(f"[done] Frontend assets written to {out_dir}")
 

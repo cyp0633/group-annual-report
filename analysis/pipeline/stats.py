@@ -27,6 +27,40 @@ def count_mixed_length(text: str) -> int:
     return len(cjk_chars) + len(latin_words)
 
 
+# <...> placeholders that the extractors write for anything that is not typed text
+_PLACEHOLDER_PATTERN = re.compile(
+    r"<(?:AT|图片|表情|语音|文件|分享|聊天记录|动态|动态消息|引用消息|应用消息|系统消息"
+    r"|精华消息|撤回消息|Markdown消息)(?:[ :][^>]*)?>"
+)
+_QQ_FACE_PATTERN = re.compile(r"<表情(?:: [^>]*)?>")
+_EMOJI_PATTERN = re.compile(
+    r"[0-9#*]\uFE0F?\u20E3"  # keycaps
+    r"|[\U0001F1E6-\U0001F1FF]{2}"  # flags
+    r"|(?:"
+    r"[\U0001F000-\U0001FAFF"
+    # Older symbols that Unicode displays as emoji by default
+    r"\u231A\u231B\u23E9-\u23EC\u23F0\u23F3\u25FD\u25FE\u2614\u2615\u2648-\u2653\u267F\u2693"
+    r"\u26A1\u26AA\u26AB\u26BD\u26BE\u26C4\u26C5\u26CE\u26D4\u26EA\u26F2\u26F3\u26F5\u26FA\u26FD"
+    r"\u2705\u270A\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF"
+    r"\u2B1B\u2B1C\u2B50\u2B55]"
+    # Other symbols are emoji only when followed by a variation selector
+    r"|[\u203C-\u3299]\uFE0F"
+    r")"
+    # Skin tones and joined emoji belong to the same emoji
+    r"[\uFE0F\U0001F3FB-\U0001F3FF]*(?:\u200D\S[\uFE0F\U0001F3FB-\U0001F3FF]*)*"
+)
+
+
+def typed_text(content: str | None) -> str:
+    """Message content without placeholders, i.e. only what the sender typed."""
+    return _PLACEHOLDER_PATTERN.sub("", content or "").strip()
+
+
+def count_emoji(content: str | None) -> int:
+    """Count QQ faces and Unicode emoji that the sender used (not those in shared titles)."""
+    return len(_QQ_FACE_PATTERN.findall(content or "")) + len(_EMOJI_PATTERN.findall(typed_text(content)))
+
+
 def enrich_topics(
     topic_stats: Dict[int, Dict[str, Any]],
     enriched_messages: List[Dict[str, Any]],
@@ -160,14 +194,19 @@ def compute_user_stats(
     )
 
     def _normalize_content(text: str | None) -> str:
-        """Best-effort normalization for repeat detection."""
-        if not text:
+        """
+        Best-effort normalization for repeat detection.
+
+        Returns "" for messages without typed text: all images and most QQ faces share
+        one placeholder, so they would look like repeats of each other.
+        """
+        if not typed_text(text):
             return ""
         text = " ".join(str(text).split())  # Collapse whitespace
         return text.strip().lower()
 
-    # Track last-seen timestamp per normalized content (global, not per-user)
-    last_seen_by_content: Dict[str, datetime] = {}
+    # Track when and by whom each normalized content was last sent (global, not per-user)
+    last_seen_by_content: Dict[str, Tuple[datetime, int]] = {}
     repeat_counts: Counter[int] = Counter()
     repeat_window = timedelta(minutes=15)
 
@@ -187,7 +226,7 @@ def compute_user_stats(
         if seq:
             seq_to_msg[seq] = msg
 
-    # First pass: collect basic stats and detect repeats (global within 15 minutes)
+    # First pass: collect basic stats and detect repeats of other users (within 15 minutes)
     for msg in sorted(enriched_messages, key=lambda m: (_get_ts(m) or datetime.min, m.get("seq") or 0)):
         user_id = msg.get("sender_qq")
         if not user_id:
@@ -218,10 +257,10 @@ def compute_user_stats(
         normalized = _normalize_content(msg.get("content"))
         msg_ts = _get_ts(msg)
         if normalized and msg_ts:
-            prev_ts = last_seen_by_content.get(normalized)
-            if prev_ts and (msg_ts - prev_ts) <= repeat_window:
+            prev = last_seen_by_content.get(normalized)
+            if prev and prev[1] != user_id and (msg_ts - prev[0]) <= repeat_window:
                 repeat_counts[user_id] += 1
-            last_seen_by_content[normalized] = msg_ts
+            last_seen_by_content[normalized] = (msg_ts, user_id)
 
     # Second pass: count replies received
     for msg in enriched_messages:
@@ -750,19 +789,7 @@ def compute_user_messaging_style(
     import statistics
     _re_url = re.compile(r"(https?://\\S+|www\\.\\S+)", re.IGNORECASE)
     
-    # Emoji regex pattern
-    emoji_pattern = re.compile(
-        "["
-        "\U0001F600-\U0001F64F"  # emoticons
-        "\U0001F300-\U0001F5FF"  # symbols & pictographs
-        "\U0001F680-\U0001F6FF"  # transport & map symbols
-        "\U0001F1E0-\U0001F1FF"  # flags
-        "\U00002702-\U000027B0"
-        "\U000024C2-\U0001F251"
-        "]+",
-        flags=re.UNICODE
-    )
-    
+
     # Build user -> messages mapping
     user_messages: Dict[int, List[Dict]] = defaultdict(list)
     for msg in enriched_messages:
@@ -824,10 +851,7 @@ def compute_user_messaging_style(
         avg_length = statistics.mean(msg_length_counts) if msg_length_counts else 0
         
         # Emoji analysis
-        emoji_count = 0
-        for msg in sorted_msgs:
-            content = msg.get("content", "")
-            emoji_count += len(emoji_pattern.findall(content))
+        emoji_count = sum(count_emoji(msg.get("content")) for msg in sorted_msgs)
         emoji_density = emoji_count / len(sorted_msgs) if sorted_msgs else 0
         
         # Question and exclamation rate (punctuation-based; best-effort).

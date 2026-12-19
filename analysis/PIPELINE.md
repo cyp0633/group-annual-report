@@ -269,6 +269,7 @@ uv run -m analysis.pipeline.build_frontend_data \
 - `user_id`, `nickname`
 - `message_count`, `topic_participation_count`
 - `reply_received_count`, `reply_sent_count`
+- `repeat_count`: 复读次数（15 分钟内发送与他人相同的文字；重复自己的话、纯图片、纯表情等不算）
 - `longest_gap_break_hours`
 
 ### graph_data.json
@@ -326,7 +327,7 @@ uv run -m analysis.pipeline.build_frontend_data \
 用户聊天风格指标，每个用户包含：
 - `user_id`: 用户ID
 - `avg_message_length_words`: 平均消息字数
-- `emoji_count`: 表情符号总数
+- `emoji_count`: 表情总数（QQ 表情 + Unicode emoji，逐个计数；不含图片表情包，也不含分享标题里的 emoji）
 - `emoji_density`: 表情密度（表情数/消息数）
 - `question_rate`: 提问比例（%）（基于 `?`/`？`，会忽略链接里的 `?`）
 - `exclamation_rate`: 感叹比例（%）

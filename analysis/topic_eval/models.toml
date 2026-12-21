@@ -1,0 +1,136 @@
+# Models for analysis.topic_eval.run. Any OpenAI-compatible endpoint works.
+# API keys do not belong here: they go to keys.toml, which git ignores.
+#
+# [providers.<id>]
+#   base_url
+#   no_key        true for a local server that needs no key
+#
+# [[models]]
+#   name          unique label, also the directory name of the results
+#   provider, model
+#   json_mode     send response_format=json_object (default true)
+#   workers       parallel requests (default 4)
+#   price_input, price_output, currency   per 1M tokens, only used to show the cost
+#   params        passed to chat.completions.create as they are
+#
+# Models without params run with the default of the provider, which is thinking for all
+# of them. step-5 and glm-5.3-flash cannot turn it off.
+#
+# Model IDs, prices and defaults were read from the documentation on 2026-12-20.
+
+[providers.deepseek]  # https://api-docs.deepseek.com/quick_start/pricing
+base_url = "https://api.deepseek.com"
+
+[providers.qianwen]  # https://platform.qianwenai.com/docs (pay as you go, Beijing region)
+base_url = "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"
+
+[providers.zhipu]  # https://docs.bigmodel.cn
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+
+[providers.openai]  # https://developers.openai.com/api/docs/pricing
+base_url = "https://api.openai.com/v1"
+
+[[models]]
+name = "deepseek-flash"
+provider = "deepseek"
+model = "deepseek-flash"
+price_input = 0.15  # off-peak; twice as much 9:00-12:00 and 14:00-18:00 Beijing time, Mon-Fri
+price_output = 0.6
+currency = "$"
+
+[[models]]
+name = "qwen3.8-flash"
+provider = "qianwen"
+model = "qwen3.8-flash"
+price_input = 0.8
+price_output = 2.7
+currency = "¥"
+
+[[models]]
+name = "qwen4-35b-a3b"
+provider = "qianwen"
+model = "qwen4-35b-a3b"
+price_input = 0.4
+price_output = 2.4
+currency = "¥"
+
+[[models]]
+name = "step-5"
+provider = "qianwen"
+model = "stepfun/step-5"
+price_input = 7
+price_output = 20
+currency = "¥"
+
+[[models]]
+name = "glm-5.3-flash"
+provider = "zhipu"
+model = "glm-5.3-flash"
+price_input = 0.8
+price_output = 2.8
+currency = "¥"
+
+[[models]]
+name = "gpt-6.1-terra"
+provider = "openai"
+model = "gpt-6.1-terra"
+price_input = 1
+price_output = 5
+currency = "$"
+params = { max_completion_tokens = 65536 }  # OpenAI rejects max_tokens for reasoning models
+
+[[models]]
+name = "gpt-6-luna"
+provider = "openai"
+model = "gpt-6-luna"
+price_input = 0.1
+price_output = 0.5
+currency = "$"
+params = { max_completion_tokens = 65536 }
+
+# More candidates, not part of the first comparison.
+
+[[models]]
+name = "deepseek-flash-nothink"
+provider = "deepseek"
+model = "deepseek-flash"
+price_input = 0.15
+price_output = 0.6
+currency = "$"
+params = { extra_body = { thinking = { type = "disabled" } } }
+
+[[models]]
+name = "deepseek-v4-pro"
+provider = "deepseek"
+model = "deepseek-v4-pro"
+price_input = 0.66
+price_output = 1.98
+currency = "$"
+
+[[models]]
+name = "qwen3.7-plus"
+provider = "qianwen"
+model = "qwen3.7-plus"
+price_input = 2
+price_output = 8
+currency = "¥"
+
+[[models]]
+name = "qwen4-max"
+provider = "qianwen"
+model = "qwen4-max"
+price_input = 10
+price_output = 30
+currency = "¥"
+
+# A local llama-server or vLLM, for example:
+#
+# [providers.local]
+# base_url = "http://localhost:8080/v1"
+# no_key = true
+#
+# [[models]]
+# name = "qwen4-35b-a3b-local"
+# provider = "local"
+# model = "qwen4-35b-a3b"
+# workers = 1

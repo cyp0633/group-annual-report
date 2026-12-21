@@ -45,6 +45,22 @@ def load_messages(
     return group_id, messages
 
 
+def load_previous_year_messages(path: str, year: Optional[int]) -> Optional[List[Dict[str, Any]]]:
+    """
+    Messages of the year before `year` from the same input, for year-on-year comparisons.
+
+    None when no year was chosen, or when the input holds nothing from the year before.
+    """
+    if year is None:
+        return None
+    try:
+        _, messages = load_messages(path, year=year - 1)
+    except ValueError:
+        print(f"[info] No messages from {year - 1} in {path}; skipping year-on-year comparison")
+        return None
+    return messages
+
+
 def is_withdrawn(msg: Dict[str, Any]) -> bool:
     """True if the message was withdrawn, whether or not the time it took is known."""
     return bool(msg.get("withdrawn")) or msg.get("withdrawn_after") is not None

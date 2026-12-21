@@ -1292,17 +1292,82 @@ def compute_user_checkin_streak_days(
     return streaks
 
 
+def voice_char_count(msg: Dict[str, Any]) -> int:
+    """Length of a voice message's transcript (CJK by character, Latin by word); 0 if none."""
+    voice = (msg.get("content_data") or {}).get("voice") or {}
+    return count_mixed_length(voice.get("text") or "")
+
+
+def _shift_years(ts: datetime, years: int) -> datetime:
+    """The same moment `years` years later (earlier if negative); 29 Feb becomes 28 Feb."""
+    try:
+        return ts.replace(year=ts.year + years)
+    except ValueError:
+        return ts.replace(year=ts.year + years, day=28)
+
+
+def compute_voice_totals(messages: List[Dict[str, Any]]) -> Dict[int, Dict[str, int]]:
+    """Per-user voice count, total duration (s), transcript length and transcribed count."""
+    totals: Dict[int, Dict[str, int]] = defaultdict(
+        lambda: {"count": 0, "total_duration": 0, "char_count": 0, "transcribed_count": 0}
+    )
+    for msg in messages:
+        user_id = msg.get("sender_qq")
+        if not user_id or msg.get("msg_type") != "voice":
+            continue
+        voice = (msg.get("content_data") or {}).get("voice") or {}
+        chars = voice_char_count(msg)
+        entry = totals[user_id]
+        entry["count"] += 1
+        entry["total_duration"] += voice.get("duration") or 0
+        entry["char_count"] += chars
+        entry["transcribed_count"] += 1 if chars else 0
+    return dict(totals)
+
+
+def _previous_year_window(
+    messages: List[Dict[str, Any]],
+    previous_messages: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]] | None:
+    """
+    The part of `previous_messages` that lies exactly one year before the span of `messages`.
+
+    An export usually ends before the year does, so comparing it with the whole previous
+    year would make every figure look like a drop.
+    """
+    times = [parse_ts(m["timestamp"]) for m in messages if m.get("timestamp")]
+    if not times:
+        return None
+    current = (min(times), max(times))
+    previous = (_shift_years(current[0], -1), _shift_years(current[1], -1))
+    window = [
+        m
+        for m in previous_messages
+        if m.get("timestamp") and previous[0] <= parse_ts(m["timestamp"]) <= previous[1]
+    ]
+    span = {
+        "current": {"start": current[0].isoformat(sep=" "), "end": current[1].isoformat(sep=" ")},
+        "previous": {"start": previous[0].isoformat(sep=" "), "end": previous[1].isoformat(sep=" ")},
+    }
+    return window, span
+
+
 def compute_media_stats(
     enriched_messages: List[Dict[str, Any]],
     user_stats: Dict[int, Dict[str, Any]],
+    previous_messages: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """
     计算语音/分享/文件统计
-    
+
     返回:
     - global: 全局统计 (用于首页)
     - rankings: TOP 3 排行榜 (用于首页)
     - by_user: 个人详细统计 (用于个人报告)
+    - voice_compare: 与去年同期对比的时间范围和全群语音总量；没有 previous_messages 时为 None
+
+    previous_messages 是上一年的消息。给出时，每人的 voice 会多一个 previous 字段，
+    记录去年同期（与今年数据相同的月日范围）的语音条数、时长和字数。
     """
     import json
     from pathlib import Path
@@ -1311,6 +1376,7 @@ def compute_media_stats(
     global_stats = {
         "voice_total": 0,
         "voice_duration_total": 0,
+        "voice_char_total": 0,
         "share_total": 0,
         "image_total": 0,
         "file_total": 0,
@@ -1320,7 +1386,7 @@ def compute_media_stats(
     
     # 个人统计 (用于个人报告)
     user_media_stats: Dict[int, Dict] = defaultdict(lambda: {
-        "voice": {"count": 0, "total_duration": 0, "max_duration": 0},
+        "voice": {"count": 0, "total_duration": 0, "max_duration": 0, "char_count": 0, "transcribed_count": 0},
         "share": {"count": 0, "platform_counts": defaultdict(int), "night_count": 0},
         "image": {"count": 0},
         "file": {"count": 0, "total_size": 0, "academic_count": 0},
@@ -1431,14 +1497,18 @@ def compute_media_stats(
         if msg_type == "voice":
             voice_data = msg.get("content_data", {}).get("voice", {})
             duration = voice_data.get("duration", 0)
-            
+            chars = voice_char_count(msg)
+
             # 全局
             global_stats["voice_total"] += 1
             global_stats["voice_duration_total"] += duration
-            
+            global_stats["voice_char_total"] += chars
+
             # 个人
             user_media_stats[user_id]["voice"]["count"] += 1
             user_media_stats[user_id]["voice"]["total_duration"] += duration
+            user_media_stats[user_id]["voice"]["char_count"] += chars
+            user_media_stats[user_id]["voice"]["transcribed_count"] += 1 if chars else 0
             user_media_stats[user_id]["voice"]["max_duration"] = max(
                 user_media_stats[user_id]["voice"]["max_duration"], duration
             )
@@ -1491,6 +1561,31 @@ def compute_media_stats(
         key=lambda x: x[1], reverse=True
     )[:3]
     
+    # Only the order is published: the counts are left out on purpose.
+    voice_chars_ranking = [
+        uid
+        for uid, _ in sorted(
+            [(uid, data["voice"]["char_count"]) for uid, data in user_media_stats.items() if data["voice"]["char_count"] > 0],
+            key=lambda x: (-x[1], x[0]),
+        )[:3]
+    ]
+
+    voice_compare = None
+    if previous_messages is not None:
+        windowed = _previous_year_window(enriched_messages, previous_messages)
+        if windowed is not None:
+            window_messages, span = windowed
+            previous_totals = compute_voice_totals(window_messages)
+            empty = {"count": 0, "total_duration": 0, "char_count": 0, "transcribed_count": 0}
+            for uid, data in user_media_stats.items():
+                data["voice"]["previous"] = previous_totals.get(uid, dict(empty))
+            voice_compare = {
+                **span,
+                "previous_global": {
+                    key: sum(t[key] for t in previous_totals.values()) for key in empty
+                },
+            }
+
     image_ranking = sorted(
         [(uid, data["image"]["count"]) for uid, data in user_media_stats.items() if data["image"]["count"] > 0],
         key=lambda x: x[1], reverse=True
@@ -1559,6 +1654,7 @@ def compute_media_stats(
         },
         "rankings": {
             "voice_top3": voice_ranking,
+            "voice_chars_top3": voice_chars_ranking,
             "image_top3": image_ranking,
             "share_top3": share_ranking,
             "file_top3": file_ranking,
@@ -1574,4 +1670,5 @@ def compute_media_stats(
             }
             for uid, data in user_media_stats.items()
         },
+        "voice_compare": voice_compare,
     }

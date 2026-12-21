@@ -8,6 +8,49 @@ interface MediaStatsSectionProps {
   users: UserMap;
 }
 
+interface RankingCardProps {
+  title: string;
+  caption?: string;
+  theme: string; // gradient and border classes
+  titleColor: string;
+  entries: Array<[number, string?]>; // [user_id, optional line under the name]
+  users: UserMap;
+}
+
+const medalClass = (index: number) =>
+  index === 0 ? 'bg-yellow-400 text-black' : index === 1 ? 'bg-gray-300 text-black' : 'bg-amber-600 text-white';
+
+const RankingCard: React.FC<RankingCardProps> = ({ title, caption, theme, titleColor, entries, users }) => {
+  if (entries.length === 0) return null;
+  return (
+    <div className={`bg-linear-to-br ${theme} backdrop-blur-md border rounded-xl p-3`}>
+      <h3 className={`text-lg font-bold ${caption ? 'mb-1' : 'mb-4'} ${titleColor} flex items-center gap-2`}>{title}</h3>
+      {caption && <div className="text-xs text-gray-400 mb-4">{caption}</div>}
+      <div className="space-y-3">
+        {entries.map(([userId, detail], index) => {
+          const nickname = users[String(userId)]?.nickname || String(userId);
+          return (
+            <div key={userId} className="flex items-center gap-3 p-2 rounded-lg bg-black/20">
+              <div className="relative shrink-0">
+                <UserAvatar userId={userId} nickname={nickname} className="w-10 h-10 text-xs" />
+                <div
+                  className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${medalClass(index)}`}
+                >
+                  {index + 1}
+                </div>
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
+                {detail && <div className="text-xs text-gray-400">{detail}</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users }) => {
   const { global, rankings } = mediaStats;
 
@@ -136,167 +179,44 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 2.0 }}
-        className="grid md:grid-cols-2 lg:grid-cols-4 gap-3"
+        className="grid md:grid-cols-2 lg:grid-cols-3 gap-3"
       >
-        {/* 语音王 */}
-        {rankings.voice_top3.length > 0 && (
-          <div className="bg-linear-to-br from-purple-900/30 to-indigo-900/30 backdrop-blur-md border border-purple-500/30 rounded-xl p-3">
-            <h3 className="text-lg font-bold mb-4 text-purple-400 flex items-center gap-2">
-              🎙️ 语音王 TOP 3
-            </h3>
-            <div className="space-y-3">
-              {rankings.voice_top3.map(([userId, count], index) => {
-                const user = users[String(userId)];
-                const nickname = user?.nickname || String(userId);
-                return (
-                  <div
-                    key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
-                  >
-                    <div className="relative shrink-0">
-                      <UserAvatar 
-                        userId={userId} 
-                        nickname={nickname} 
-                        className="w-10 h-10 text-xs" 
-                      />
-                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
-                        index === 0 ? 'bg-yellow-400 text-black' : 
-                        index === 1 ? 'bg-gray-300 text-black' : 
-                        'bg-amber-600 text-white'
-                      }`}>
-                        {index + 1}
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
-                      <div className="text-xs text-gray-400">{count} 条语音</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 发图达人 */}
-        {rankings.image_top3.length > 0 && (
-          <div className="bg-linear-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30 rounded-xl p-3">
-            <h3 className="text-lg font-bold mb-4 text-pink-300 flex items-center gap-2">
-              🖼️ 发图达人 TOP 3
-            </h3>
-            <div className="space-y-3">
-              {rankings.image_top3.map(([userId, count], index) => {
-                const user = users[String(userId)];
-                const nickname = user?.nickname || String(userId);
-                return (
-                  <div
-                    key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
-                  >
-                    <div className="relative shrink-0">
-                      <UserAvatar 
-                        userId={userId} 
-                        nickname={nickname} 
-                        className="w-10 h-10 text-xs" 
-                      />
-                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
-                        index === 0 ? 'bg-yellow-400 text-black' : 
-                        index === 1 ? 'bg-gray-300 text-black' : 
-                        'bg-amber-600 text-white'
-                      }`}>
-                        {index + 1}
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
-                      <div className="text-xs text-gray-400">{count} 张图片</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 分享达人 */}
-        {rankings.share_top3.length > 0 && (
-          <div className="bg-linear-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30 rounded-xl p-3">
-            <h3 className="text-lg font-bold mb-4 text-cyan-400 flex items-center gap-2">
-              🔗 分享达人 TOP 3
-            </h3>
-            <div className="space-y-3">
-              {rankings.share_top3.map(([userId, count], index) => {
-                const user = users[String(userId)];
-                const nickname = user?.nickname || String(userId);
-                return (
-                  <div
-                    key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
-                  >
-                    <div className="relative shrink-0">
-                      <UserAvatar 
-                        userId={userId} 
-                        nickname={nickname} 
-                        className="w-10 h-10 text-xs" 
-                      />
-                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
-                        index === 0 ? 'bg-yellow-400 text-black' : 
-                        index === 1 ? 'bg-gray-300 text-black' : 
-                        'bg-amber-600 text-white'
-                      }`}>
-                        {index + 1}
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
-                      <div className="text-xs text-gray-400">{count} 次分享</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* 学术高人 */}
-        {rankings.academic_top3.length > 0 && (
-          <div className="bg-linear-to-br from-emerald-900/30 to-teal-900/30 backdrop-blur-md border border-emerald-500/30 rounded-xl p-3">
-            <h3 className="text-lg font-bold mb-4 text-emerald-400 flex items-center gap-2">
-              📚 学术高人 TOP 3
-            </h3>
-            <div className="space-y-3">
-              {rankings.academic_top3.map(([userId, count], index) => {
-                const user = users[String(userId)];
-                const nickname = user?.nickname || String(userId);
-                return (
-                  <div
-                    key={userId}
-                    className="flex items-center gap-3 p-2 rounded-lg bg-black/20"
-                  >
-                    <div className="relative shrink-0">
-                      <UserAvatar 
-                        userId={userId} 
-                        nickname={nickname} 
-                        className="w-10 h-10 text-xs" 
-                      />
-                      <div className={`absolute -top-2 -left-2 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold border border-black/50 shadow-sm ${
-                        index === 0 ? 'bg-yellow-400 text-black' : 
-                        index === 1 ? 'bg-gray-300 text-black' : 
-                        'bg-amber-600 text-white'
-                      }`}>
-                        {index + 1}
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-white font-medium truncate text-sm" title={nickname}>{nickname}</div>
-                      <div className="text-xs text-gray-400">{count} 份资料</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <RankingCard
+          title="🎙️ 语音王 TOP 3"
+          theme="from-purple-900/30 to-indigo-900/30 border-purple-500/30"
+          titleColor="text-purple-400"
+          entries={rankings.voice_top3.map(([userId, count]) => [userId, `${count} 条语音`])}
+          users={users}
+        />
+        <RankingCard
+          title="🗣️ 语音字数 TOP 3"
+          theme="from-violet-900/30 to-fuchsia-900/30 border-violet-500/30"
+          titleColor="text-violet-300"
+          caption="按语音转写的字数排名"
+          entries={(rankings.voice_chars_top3 ?? []).map((userId) => [userId])}
+          users={users}
+        />
+        <RankingCard
+          title="🖼️ 发图达人 TOP 3"
+          theme="from-pink-900/30 to-rose-900/30 border-pink-500/30"
+          titleColor="text-pink-300"
+          entries={rankings.image_top3.map(([userId, count]) => [userId, `${count} 张图片`])}
+          users={users}
+        />
+        <RankingCard
+          title="🔗 分享达人 TOP 3"
+          theme="from-cyan-900/30 to-blue-900/30 border-cyan-500/30"
+          titleColor="text-cyan-400"
+          entries={rankings.share_top3.map(([userId, count]) => [userId, `${count} 次分享`])}
+          users={users}
+        />
+        <RankingCard
+          title="📚 学术高人 TOP 3"
+          theme="from-emerald-900/30 to-teal-900/30 border-emerald-500/30"
+          titleColor="text-emerald-400"
+          entries={rankings.academic_top3.map(([userId, count]) => [userId, `${count} 份资料`])}
+          users={users}
+        />
       </motion.div>
     </section>
   );

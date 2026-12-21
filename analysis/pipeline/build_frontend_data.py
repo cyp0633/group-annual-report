@@ -18,6 +18,7 @@ from .io import (
     ensure_dir,
     is_withdrawn,
     load_messages,
+    load_previous_year_messages,
     load_segments,
     load_topic_stats,
     parse_ts,
@@ -567,10 +568,11 @@ def main():
     # Compute per-user longest consecutive-day streaks
     user_checkin_streak_days = compute_user_checkin_streak_days(enriched_messages)
     
-    # Compute media statistics
+    # Compute media statistics (voice is also compared with the same period last year)
     media_stats = compute_media_stats(
         enriched_messages,
         user_stats,
+        previous_messages=load_previous_year_messages(args.input, args.year),
     )
 
 

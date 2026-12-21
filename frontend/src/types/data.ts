@@ -206,6 +206,7 @@ export interface MediaStats {
   global: {
     voice_total: number;
     voice_duration_total: number;
+    voice_char_total?: number;
     image_total: number;
     share_total: number;
     file_total: number;
@@ -214,12 +215,28 @@ export interface MediaStats {
   };
   rankings: {
     voice_top3: Array<[number, number]>; // [user_id, count]
+    voice_chars_top3?: number[]; // user ids only: the character counts are not published
     image_top3: Array<[number, number]>;
     share_top3: Array<[number, number]>;
     file_top3: Array<[number, number]>;
     academic_top3: Array<[number, number]>;
   };
   by_user: Record<string, UserMediaData>;
+  // Present when the input also holds the previous year.
+  voice_compare?: VoiceCompare | null;
+}
+
+export interface VoiceTotals {
+  count: number;
+  total_duration: number; // seconds
+  char_count: number; // transcript length: CJK by character, Latin by word
+  transcribed_count: number; // voice messages that have a transcript
+}
+
+export interface VoiceCompare {
+  current: { start: string; end: string };
+  previous: { start: string; end: string }; // the same span one year earlier
+  previous_global: VoiceTotals;
 }
 
 export interface UserMediaData {
@@ -227,6 +244,9 @@ export interface UserMediaData {
     count: number;
     total_duration: number;
     max_duration: number;
+    char_count?: number;
+    transcribed_count?: number;
+    previous?: VoiceTotals; // the same period last year
   };
   share: {
     count: number;

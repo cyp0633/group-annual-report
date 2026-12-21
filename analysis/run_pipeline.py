@@ -37,6 +37,7 @@ from analysis.pipeline.user_summaries import run_user_summaries
 from analysis.pipeline.io import (
     ensure_dir,
     load_messages,
+    load_previous_year_messages,
     load_segments,
     load_topic_stats,
     write_json,
@@ -238,10 +239,11 @@ def build_frontend_assets(
     # Compute per-user check-in streaks
     user_checkin_streak_days = compute_user_checkin_streak_days(enriched_messages)
 
-    # Compute media statistics
+    # Compute media statistics (voice is also compared with the same period last year)
     media_stats = compute_media_stats(
         enriched_messages,
         user_stats,
+        previous_messages=load_previous_year_messages(str(input_path), year),
     )
 
     print(f"[5] Writing frontend files to {out_dir} ...")

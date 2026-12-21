@@ -264,6 +264,15 @@ export interface UserMediaData {
   awards: string[];
 }
 
+// illustrations.json, written by an optional pipeline stage. URLs point at
+// files under public/, e.g. /illus/<uid>/hero.webp. Anything missing is skipped.
+export interface UserIllustrations {
+  hero?: string;
+  chapters?: Record<string, string>; // chapter key (attendance, rhythm, ...) -> URL
+}
+
+export type IllustrationManifest = Record<string, UserIllustrations>;
+
 export interface WordCloudItem {
   term: string;
   count: number;

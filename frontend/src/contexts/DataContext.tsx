@@ -16,7 +16,8 @@ import type {
   UserActivityMetricsMap,
   MonthlyWordCloudMap,
   YearlyUserWordCloudMap,
-  UserAnnualSummaryMap
+  UserAnnualSummaryMap,
+  IllustrationManifest
 } from '../types/data';
 
 interface DataContextType {
@@ -40,6 +41,7 @@ interface DataContextType {
   userCheckInStreakDays: Record<string, number> | null;
   userAnnualSummaries: UserAnnualSummaryMap | null;
   hallOfFame: any | null;
+  illustrations: IllustrationManifest | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
@@ -58,6 +60,7 @@ interface DataContextType {
   loadUserCheckInStreakDays: () => Promise<void>;
   loadUserAnnualSummaries: () => Promise<void>;
   loadHallOfFame: () => Promise<void>;
+  loadIllustrations: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -83,6 +86,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userCheckInStreakDays, setUserCheckInStreakDays] = useState<Record<string, number> | null>(null);
   const [userAnnualSummaries, setUserAnnualSummaries] = useState<UserAnnualSummaryMap | null>(null);
   const [hallOfFame, setHallOfFame] = useState<any | null>(null);
+  const [illustrations, setIllustrations] = useState<IllustrationManifest | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -416,6 +420,19 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
+  // Optional: only present when the illustration stage has run. The dev server
+  // answers a missing file with index.html, so check the content type too.
+  const loadIllustrations = async () => runOnce('illustrations', !!illustrations, async () => {
+    try {
+      const res = await fetch('/data/illustrations.json');
+      const ct = res.headers.get('content-type') || '';
+      setIllustrations(res.ok && ct.includes('application/json') ? await res.json() : {});
+    } catch (err) {
+      console.error('Failed to load illustrations', err);
+      setIllustrations({});
+    }
+  });
+
   return (
     <DataContext.Provider value={{
       meta,
@@ -438,6 +455,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userCheckInStreakDays,
       userAnnualSummaries,
       hallOfFame,
+      illustrations,
       isLoading,
       error,
       loadGraphData,
@@ -456,6 +474,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadUserCheckInStreakDays,
       loadUserAnnualSummaries,
       loadHallOfFame,
+      loadIllustrations,
     }}>
       {children}
     </DataContext.Provider>

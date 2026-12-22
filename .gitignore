@@ -20,4 +20,4 @@ frontend/public/data/*
 analysis/out_frontend/*
 analysis/out_topic_eval*/
 analysis/topic_eval/keys.toml
-analysis/out_topic_llm/
+analysis/out_topic_llm*/

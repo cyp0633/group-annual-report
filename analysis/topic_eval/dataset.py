@@ -162,15 +162,17 @@ def load_chat(path: str, year: Optional[int]) -> Chat:
     )
 
 
-def build_chunk(chat: Chat, start: int, end: int) -> Dict[str, Any]:
+def _rows(chat: Chat, start: int, end: int, context_id: Optional[Dict[int, int]] = None) -> Tuple[
+        List[Dict[str, Any]], List[List[int]]]:
     """
     Messages [start, end) as the model sees them, plus the reply pairs among them.
 
-    A reply has `reply_to`, the id of the quoted message, or `reply_to_earlier`, the
-    speaker and start of a quoted message from before the chunk.
+    A reply has `reply_to`, the id of the quoted message, `reply_to_context`, the id of a
+    quoted message in `context_id` (seq -> id), or `reply_to_earlier`, the speaker and start
+    of a quoted message from before.
     """
     rows, replies = [], []
-    local_id = {}
+    local_id: Dict[int, int] = {}
     for i, m in enumerate(chat.messages[start:end], 1):
         row = {
             "id": i,
@@ -183,6 +185,8 @@ def build_chunk(chat: Chat, start: int, end: int) -> Dict[str, Any]:
         if quoted is not None and quoted["seq"] in local_id:
             row["reply_to"] = local_id[quoted["seq"]]
             replies.append([i, row["reply_to"]])
+        elif quoted is not None and context_id and quoted["seq"] in context_id:
+            row["reply_to_context"] = context_id[quoted["seq"]]
         elif quoted is not None:
             text = chat.render(quoted)
             if len(text) > MAX_QUOTE_CHARS:
@@ -190,10 +194,31 @@ def build_chunk(chat: Chat, start: int, end: int) -> Dict[str, Any]:
             row["reply_to_earlier"] = f"{chat.speakers[int(quoted['sender_qq'])]}: {text}"
         rows.append(row)
         local_id[m["seq"]] = i
+    return rows, replies
+
+
+def build_chunk(chat: Chat, start: int, end: int, context: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Messages [start, end) as the model sees them, plus the reply pairs among them.
+
+    With `context`, the chunk also gets up to that many messages from just before it, shown
+    read-only, which selects the second prompt (see threads.py). `start` and `end` are the
+    positions in the whole chat, so a context message can be found in the chunk before.
+    """
+    chunk: Dict[str, Any] = {}
+    context_id = None
+    if context is not None:
+        rows, _ = _rows(chat, max(0, start - context), start)
+        chunk["context"] = rows
+        context_id = {r["seq"]: r["id"] for r in rows}
+    rows, replies = _rows(chat, start, end, context_id)
     return {
         "id": f"{rows[0]['time'][:10].replace('-', '')}-{rows[0]['seq']}",
+        "start": start,
+        "end": end,
         "messages": rows,
         "replies": replies,
+        **chunk,
     }
 
 
@@ -203,6 +228,7 @@ def build_dataset(
     n_chunks: int,
     max_messages: int,
     seed: int,
+    context: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Return (dataset, speakers). `speakers` maps the aliases back and must stay local."""
     chat = load_chat(path, year)
@@ -217,7 +243,8 @@ def build_dataset(
         "seed": seed,
         "max_messages": max_messages,
         "total_messages": len(chat.messages),
-        "chunks": [build_chunk(chat, start, end) for start, end in eligible],
+        "context": context,
+        "chunks": [build_chunk(chat, start, end, context) for start, end in eligible],
     }
     return dataset, chat.speaker_table()
 
@@ -238,9 +265,12 @@ def main() -> None:
     ap.add_argument("--chunks", type=int, default=20, help="Number of chunks to sample")
     ap.add_argument("--max-messages", type=int, default=300, help="Maximum messages per chunk")
     ap.add_argument("--seed", type=int, default=0, help="Random seed for sampling chunks")
+    ap.add_argument("--context", type=int, default=None,
+                    help="Show this many earlier messages before each chunk; uses the second prompt")
     args = ap.parse_args()
 
-    dataset, speakers = build_dataset(args.input, args.year, args.chunks, args.max_messages, args.seed)
+    dataset, speakers = build_dataset(args.input, args.year, args.chunks, args.max_messages, args.seed,
+                                      args.context)
     ensure_dir(args.out)
     write_json(str(Path(args.out) / "dataset.json"), dataset)
     write_json(str(Path(args.out) / "speakers.json"), speakers)

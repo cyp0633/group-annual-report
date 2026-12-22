@@ -22,6 +22,8 @@ Output, in analysis/out_topic_llm/ unless --out says otherwise:
     runs/<model>/<chunk>.json
     threads.json    every conversation in time order: title, summary, time span, speakers,
                     the seqs of its messages, and their ids in the chunk
+    instances.json  the same, with conversations that go on into the next chunk joined;
+                    only differs from threads.json with --context
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ ATTEMPTS = 2
 def saved(out_dir: str, name: str, chunk: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The saved answer of a model for exactly this chunk, if there is one."""
     result = load_result(result_path(out_dir, name, chunk["id"]))
-    return result if result and result["prompt_hash"] == prompt_hash(chunk["messages"]) else None
+    return result if result and result["prompt_hash"] == prompt_hash(chunk) else None
 
 
 def is_ok(out_dir: str, name: str, chunk: Dict[str, Any]) -> bool:
@@ -72,28 +74,38 @@ def send(models: Dict[str, Dict[str, Any]], names: List[str], keys: Dict[str, st
 
 def collect(chunks: List[Dict[str, Any]], names: List[str], out_dir: str) -> Tuple[
         List[Dict[str, Any]], Counter, List[str], int]:
-    """(threads, chunks per model, chunks without an answer, messages in no thread)."""
+    """
+    (threads, chunks per model, chunks without an answer, messages in no thread).
+
+    A thread that the model said continues a conversation of the context gets `continues`,
+    the id of the thread in the chunk before that holds most of those context messages, if
+    that chunk has an answer.
+    """
     threads: List[Dict[str, Any]] = []
     used: Counter = Counter()
     missing: List[str] = []
     alone = 0
-    for chunk in chunks:
+    # Thread id of every message, by its position in the whole chat.
+    owner: Dict[int, str] = {}
+    for chunk in sorted(chunks, key=lambda c: c.get("start", 0)):
         messages = chunk["messages"]
+        context = chunk.get("context", [])
         name = next((n for n in names if is_ok(out_dir, n, chunk)), None)
         if name is None:
             missing.append(chunk["id"])
             alone += len(messages)
             continue
         used[name] += 1
-        split = parse_split(saved(out_dir, name, chunk)["answer"], len(messages))
+        split = parse_split(saved(out_dir, name, chunk)["answer"], len(messages), len(context))
         alone += sum(1 for label in split.labels if label is None or label < 0)
         for index, info in enumerate(split.threads):
             members = [m for m, label in zip(messages, split.labels) if label == index]
             if not members:
                 continue
+            thread_id = f"{chunk['id']}-{index + 1}"
             # The export reuses a seq now and then (3 times in 2026); chunk and id are exact.
-            threads.append({
-                "id": f"{chunk['id']}-{index + 1}",
+            thread: Dict[str, Any] = {
+                "id": thread_id,
                 "chunk": chunk["id"],
                 "model": name,
                 "title": info["title"],
@@ -103,9 +115,71 @@ def collect(chunks: List[Dict[str, Any]], names: List[str], out_dir: str) -> Tup
                 "speakers": dict(Counter(m["speaker"] for m in members).most_common()),
                 "messages": [m["seq"] for m in members],
                 "ids": [m["id"] for m in members],
-            })
+            }
+            for key in ("category", "starter", "about"):
+                if key in info:
+                    thread[key] = info[key]
+            if info.get("context") and "start" in chunk:
+                first = chunk["start"] - len(context)  # position of P1
+                before = Counter(owner[first + i - 1] for i in info["context"] if first + i - 1 in owner)
+                if before:
+                    thread["continues"] = before.most_common(1)[0][0]
+                thread["context_ids"] = info["context"]
+            threads.append(thread)
+            if "start" in chunk:
+                for m in members:
+                    owner[chunk["start"] + m["id"] - 1] = thread_id
     threads.sort(key=lambda t: (t["start"], t["id"]))
     return threads, used, missing, alone
+
+
+def stitch(threads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    One instance per conversation: threads joined along `continues`, in time order.
+
+    An instance keeps the title and category of its largest part and the summaries of all
+    parts; `parts` lists the thread ids.
+    """
+    by_id = {t["id"]: t for t in threads}
+    # The model kept these threads apart in their own chunk; when several continue the same
+    # thread, only the one with the most context messages joins it.
+    heir: Dict[str, str] = {}
+    for t in threads:
+        parent = t.get("continues")
+        if parent in by_id and (parent not in heir or len(t["context_ids"]) > len(by_id[heir[parent]]["context_ids"])):
+            heir[parent] = t["id"]
+    root: Dict[str, str] = {}
+    for t in sorted(threads, key=lambda t: t["start"]):
+        parent = t.get("continues")
+        root[t["id"]] = root.get(parent, parent) if heir.get(parent) == t["id"] else t["id"]
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for t in threads:
+        groups.setdefault(root[t["id"]], []).append(t)
+    instances = []
+    for parts in groups.values():
+        parts.sort(key=lambda t: t["start"])
+        main = max(parts, key=lambda t: len(t["messages"]))
+        speakers: Counter = Counter()
+        for t in parts:
+            speakers.update(t["speakers"])
+        instance = {
+            "id": parts[0]["id"],
+            "title": main["title"],
+            "summary": " 后来：".join(t["summary"] for t in parts),
+            "start": parts[0]["start"],
+            "end": max(t["end"] for t in parts),
+            "speakers": dict(speakers.most_common()),
+            "messages": [s for t in parts for s in t["messages"]],
+            "parts": [t["id"] for t in parts],
+        }
+        for key in ("category", "about"):
+            if key in main:
+                instance[key] = main[key]
+        if "starter" in parts[0]:
+            instance["starter"] = parts[0]["starter"]
+        instances.append(instance)
+    instances.sort(key=lambda t: (t["start"], t["id"]))
+    return instances
 
 
 def print_usage(models: Dict[str, Dict[str, Any]], names: List[str], chunks: List[Dict[str, Any]],
@@ -134,6 +208,11 @@ def main() -> None:
     ap.add_argument("--out", default=DEFAULT_OUT, help="Output directory")
     ap.add_argument("--max-messages", type=int, default=300, help="Maximum messages per chunk")
     ap.add_argument("--limit", type=int, default=None, help="Only use the first N chunks (for a quick test)")
+    ap.add_argument("--context", type=int, default=None,
+                    help="Show this many earlier messages before each chunk (second prompt; 150 recommended)")
+    ap.add_argument("--select", nargs="+", default=None, help="Only these chunk ids")
+    ap.add_argument("--around", type=int, default=0,
+                    help="With --select, also the N chunks before and after each selected one")
     ap.add_argument("--dry-run", action="store_true", help="Build the chunks and exit without sending")
     args = ap.parse_args()
 
@@ -152,11 +231,18 @@ def main() -> None:
         raise SystemExit(f"Add the missing API keys to {keys_path}:\n{lines}")
 
     chat = load_chat(args.input, args.year)
-    chunks = [build_chunk(chat, start, end) for start, end in chat.ranges(args.max_messages)]
+    chunks = [build_chunk(chat, start, end, args.context) for start, end in chat.ranges(args.max_messages)]
     ensure_dir(args.out)
     write_json(str(Path(args.out) / "chunks.json"), {"year": args.year, "max_messages": args.max_messages,
                                                      "chunks": chunks})
     write_json(str(Path(args.out) / "speakers.json"), chat.speaker_table())
+    if args.select:
+        positions = {i for i, c in enumerate(chunks) if c["id"] in args.select}
+        unknown = set(args.select) - {chunks[i]["id"] for i in positions}
+        if unknown:
+            raise SystemExit(f"No such chunk: {', '.join(sorted(unknown))}")
+        chunks = [c for i, c in enumerate(chunks)
+                  if any(abs(i - p) <= args.around for p in positions)]
     chunks = chunks[: args.limit]
     n_messages = sum(len(c["messages"]) for c in chunks)
     print(f"{len(chunks)} chunks, {n_messages} messages -> {args.out}/chunks.json")
@@ -167,11 +253,16 @@ def main() -> None:
     send(models, names, keys, chunks, args.out, args.workers)
     threads, used, missing_chunks, alone = collect(chunks, names, args.out)
     write_json(str(Path(args.out) / "threads.json"), threads)
+    instances = stitch(threads)
+    write_json(str(Path(args.out) / "instances.json"), instances)
 
     print_usage(models, names, chunks, args.out)
     sources = ", ".join(f"{count} chunks by {name}" for name, count in used.items()) or "no chunk"
     print(f"[done] {len(threads)} conversations from {sources}; "
           f"{alone / n_messages:.1%} of the messages are in none -> {args.out}/threads.json")
+    continued = sum(1 for t in threads if "continues" in t)
+    print(f"[done] {continued} conversations continue one of the chunk before; "
+          f"{len(instances)} instances after joining them -> {args.out}/instances.json")
     if missing_chunks:
         print(f"[warn] {len(missing_chunks)} chunks have no usable answer; run again to retry, "
               f"or add --fallback: {', '.join(missing_chunks)}")

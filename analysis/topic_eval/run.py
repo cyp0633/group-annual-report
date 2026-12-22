@@ -27,7 +27,7 @@ from openai import APIError, OpenAI, Timeout
 
 from analysis.pipeline.io import ensure_dir, write_json
 from analysis.topic_eval.dataset import DEFAULT_OUT, load_dataset
-from analysis.topic_eval.threads import SYSTEM_PROMPT, build_prompt, parse_split, prompt_hash
+from analysis.topic_eval.threads import build_prompt, parse_split, prompt_hash, system_prompt
 
 DEFAULT_CONFIG = Path(__file__).with_name("models.toml")
 
@@ -45,7 +45,7 @@ MODERATION_FINISH_REASONS = ("content_filter", "sensitive")
 
 
 def load_models(path: Path) -> Dict[str, Dict[str, Any]]:
-    """Models by name, each with the settings of its provider merged in."""
+    """Models by name, each with the settings of its provider merged in, prices in yuan."""
     with open(path, "rb") as f:
         config = tomllib.load(f)
     models = {}
@@ -54,7 +54,14 @@ def load_models(path: Path) -> Dict[str, Dict[str, Any]]:
             raise SystemExit(f"{path}: two models are named {model['name']}")
         if model["provider"] not in config["providers"]:
             raise SystemExit(f"{path}: {model['name']} uses the unknown provider {model['provider']}")
-        models[model["name"]] = {**config["providers"][model["provider"]], **model}
+        model = {**config["providers"][model["provider"]], **model}
+        rate = config.get("cny_per_usd")
+        if rate and model.get("currency") == "$":
+            for key in ("price_input", "price_output"):
+                if key in model:
+                    model[key] *= rate
+            model["currency"] = "¥"
+        models[model["name"]] = model
     return models
 
 
@@ -91,9 +98,24 @@ def request_params(model: Dict[str, Any]) -> Dict[str, Any]:
     return params
 
 
-def call_model(client: OpenAI, params: Dict[str, Any], messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+LIMITS = ("max_tokens", "max_completion_tokens")
+
+
+def same_request(old: Dict[str, Any], params: Dict[str, Any]) -> bool:
+    """
+    Whether a saved result answers this request. An answer that was complete under a lower
+    token limit stays valid when only the limit was raised.
+    """
+    if old["params"] == params:
+        return True
+    rest = lambda p: {k: v for k, v in p.items() if k not in LIMITS}
+    return (old["status"] == "ok" and rest(old["params"]) == rest(params)
+            and all(old["params"].get(k, 0) <= params.get(k, 0) for k in LIMITS))
+
+
+def call_model(client: OpenAI, params: Dict[str, Any], chunk: Dict[str, Any]) -> Dict[str, Any]:
     """Ask for one chunk. Returns the result to save; failures are reported in `status`."""
-    result: Dict[str, Any] = {"prompt_hash": prompt_hash(messages), "params": params}
+    result: Dict[str, Any] = {"prompt_hash": prompt_hash(chunk), "params": params}
     started = time.monotonic()
     parts: List[str] = []
     finish_reason = usage = None
@@ -101,8 +123,8 @@ def call_model(client: OpenAI, params: Dict[str, Any], messages: List[Dict[str, 
         # Streaming keeps the connection alive while a model is thinking.
         stream = client.chat.completions.create(
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_prompt(messages)},
+                {"role": "system", "content": system_prompt(chunk)},
+                {"role": "user", "content": build_prompt(chunk)},
             ],
             stream=True,
             stream_options={"include_usage": True},
@@ -132,7 +154,7 @@ def call_model(client: OpenAI, params: Dict[str, Any], messages: List[Dict[str, 
     if finish_reason == "length":
         return {**result, "status": "truncated", "detail": "max_tokens reached"}
     try:
-        parse_split(text, len(messages))
+        parse_split(text, len(chunk["messages"]), len(chunk.get("context", [])))
     except ValueError as e:
         return {**result, "status": "bad_output", "detail": str(e)}
     return {**result, "status": "ok"}
@@ -154,8 +176,8 @@ def run_model(
         reusable = (
             old is not None
             and old["status"] not in retry
-            and old["prompt_hash"] == prompt_hash(chunk["messages"])
-            and old["params"] == params
+            and old["prompt_hash"] == prompt_hash(chunk)
+            and same_request(old, params)
         )
         if not reusable:
             todo.append(chunk)
@@ -169,7 +191,7 @@ def run_model(
     client = OpenAI(api_key=api_key, base_url=model["base_url"], max_retries=5, timeout=timeout)
     ensure_dir(str(result_path(out_dir, name, "").parent))
     with ThreadPoolExecutor(max_workers=model.get("workers", 4)) as pool:
-        futures = {pool.submit(call_model, client, params, c["messages"]): c for c in todo}
+        futures = {pool.submit(call_model, client, params, c): c for c in todo}
         for done, future in enumerate(as_completed(futures), 1):
             chunk, result = futures[future], future.result()
             write_json(str(result_path(out_dir, name, chunk["id"])), result)
@@ -193,7 +215,7 @@ def main() -> None:
     chunks = load_dataset(args.out)["chunks"][: args.limit]
 
     if args.dry_run:
-        print(SYSTEM_PROMPT, build_prompt(chunks[0]["messages"]), sep="\n\n" + "-" * 60 + "\n\n")
+        print(system_prompt(chunks[0]), build_prompt(chunks[0]), sep="\n\n" + "-" * 60 + "\n\n")
         print(f"\n[dry-run] nothing was sent; a run sends {len(chunks)} chunks like this one to each model")
         return
     if not args.models:

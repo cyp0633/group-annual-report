@@ -10,13 +10,18 @@
 #   provider, model
 #   json_mode     send response_format=json_object (default true)
 #   workers       parallel requests (default 4)
-#   price_input, price_output, currency   per 1M tokens, only used to show the cost
+#   price_input, price_output, currency   per 1M tokens, only used to show the cost;
+#                 dollar prices are converted to yuan with cny_per_usd below
 #   params        passed to chat.completions.create as they are
 #
 # Models without params run with the default of the provider, which is thinking for all
 # of them. step-5 and glm-5.3-flash cannot turn it off.
 #
-# Model IDs, prices and defaults were read from the documentation on 2026-12-20.
+# Model IDs, prices and defaults were read from the documentation on 2026-12-20, and for
+# Google, xAI and OpenRouter from OpenRouter's model list on 2026-12-21.
+
+# USD -> CNY, open.er-api.com on 2026-12-21. All costs are shown in yuan.
+cny_per_usd = 6.71
 
 [providers.deepseek]  # https://api-docs.deepseek.com/quick_start/pricing
 base_url = "https://api.deepseek.com"
@@ -29,6 +34,15 @@ base_url = "https://open.bigmodel.cn/api/paas/v4"
 
 [providers.openai]  # https://developers.openai.com/api/docs/pricing
 base_url = "https://api.openai.com/v1"
+
+[providers.google]  # Google AI Studio, OpenAI-compatible: https://ai.google.dev/gemini-api/docs/openai
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+[providers.xai]  # https://docs.x.ai
+base_url = "https://api.x.ai/v1"
+
+[providers.openrouter]  # https://openrouter.ai/docs
+base_url = "https://openrouter.ai/api/v1"
 
 [[models]]
 name = "deepseek-flash"
@@ -87,6 +101,57 @@ price_input = 0.1
 price_output = 0.5
 currency = "$"
 params = { max_completion_tokens = 65536 }
+
+# Second round, added 2026-12-21.
+
+[[models]]
+name = "gemini-helium"
+provider = "google"
+model = "gemini-helium"
+price_input = 1.5
+price_output = 7.5
+currency = "$"
+
+[[models]]
+name = "gemini-4-hydrogen"
+provider = "google"
+model = "gemini-4-hydrogen"
+price_input = 1.5
+price_output = 7.5
+currency = "$"
+
+[[models]]
+name = "grok-4.7"
+provider = "xai"
+model = "grok-4.7"
+price_input = 2.0  # prompts under 200K tokens
+price_output = 6.0
+currency = "$"
+
+[[models]]
+name = "hy4"
+provider = "openrouter"
+model = "tencent/hy4"
+price_input = 0.417
+price_output = 1.2505
+currency = "$"
+
+[[models]]
+name = "mistral-5-flash"
+provider = "openrouter"
+model = "mistralai/mistral-5-flash"
+price_input = 0.084
+price_output = 0.24
+currency = "$"
+params = { max_tokens = 131072 }  # thinks a lot on 1000-message chunks; the limit is 262144
+
+[[models]]
+name = "mimo-v2.6-pro"
+provider = "openrouter"
+model = "xiaomi/mimo-v2.6-pro"
+price_input = 0.435
+price_output = 0.87
+currency = "$"
 
 # More candidates, not part of the first comparison.
 

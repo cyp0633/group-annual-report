@@ -128,9 +128,9 @@ def load_entry(name: str, chunks: List[Dict[str, Any]], labels: Labels, out_dir:
     for chunk in chunks:
         n = len(chunk["messages"])
         result = load_result(result_path(out_dir, name, chunk["id"]))
-        if result is not None and result["prompt_hash"] != prompt_hash(chunk["messages"]):
+        if result is not None and result["prompt_hash"] != prompt_hash(chunk):
             result = None  # from an older dataset or prompt
-        split = parse_split(result["answer"], n) if result and result["status"] == "ok" else None
+        split = parse_split(result["answer"], n, len(chunk.get("context", []))) if result and result["status"] == "ok" else None
         entry.results.append(result)
         entry.statuses.append(result["status"] if result else "not_run")
         entry.splits.append(split)

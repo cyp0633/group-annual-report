@@ -126,7 +126,7 @@ const StreamgraphNavigator: React.FC<StreamgraphNavigatorProps> = ({ topics, onM
     <div className="w-full h-48 bg-slate-900/50 rounded-xl border border-white/5 backdrop-blur overflow-hidden mb-8">
        <div className="p-4 border-b border-white/5 flex justify-between items-center">
           <h3 className="text-cyan-400 text-sm font-mono tracking-widest uppercase">年度话题流量</h3>
-          <span className="text-xs text-gray-500">Top 20 活跃话题</span>
+          <span className="text-xs text-gray-500">Top 20活跃话题</span>
        </div>
        <ReactECharts 
          option={option} 

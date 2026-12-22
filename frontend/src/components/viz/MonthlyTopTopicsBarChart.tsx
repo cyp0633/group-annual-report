@@ -91,8 +91,14 @@ const MonthlyTopTopicsBarChart: React.FC<MonthlyTopTopicsBarChartProps> = ({
       tooltip: {
         trigger: 'axis',
         axisPointer: {
-          type: 'shadow'
+          type: 'shadow',
+          shadowStyle: { color: 'rgba(255,255,255,0.05)' }
         },
+        backgroundColor: 'rgba(0,0,0,0.85)',
+        borderColor: 'rgba(255,255,255,0.1)',
+        borderRadius: 12,
+        extraCssText: 'backdrop-filter: blur(12px);',
+        textStyle: { color: '#fff' },
         formatter: (params: any) => {
           if (!params || params.length === 0) return '';
           const monthLabel = params[0].axisValue;
@@ -106,7 +112,7 @@ const MonthlyTopTopicsBarChart: React.FC<MonthlyTopTopicsBarChartProps> = ({
           sorted.forEach((p: any) => {
             html += `<div style="display:flex; justify-content:space-between; gap:20px; font-size:12px; margin-bottom:4px">
               <span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background-color:${p.color}; margin-right:6px"></span>${p.seriesName}</span>
-              <span style="font-weight:bold">${p.value} msgs</span>
+              <span style="font-weight:bold; font-family: ui-monospace, monospace">${p.value} 条</span>
             </div>`;
           });
           
@@ -127,7 +133,7 @@ const MonthlyTopTopicsBarChart: React.FC<MonthlyTopTopicsBarChartProps> = ({
         type: 'category',
         data: monthLabels,
         axisLabel: {
-          color: '#94a3b8',
+          color: '#9ca3af',
           fontSize: 11,
           rotate: 45,
           interval: 0
@@ -144,7 +150,7 @@ const MonthlyTopTopicsBarChart: React.FC<MonthlyTopTopicsBarChartProps> = ({
       yAxis: {
         type: 'value',
         axisLabel: {
-          color: '#64748b',
+          color: '#6b7280',
           fontSize: 11,
           formatter: (value: number) => {
             if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
@@ -172,12 +178,12 @@ const MonthlyTopTopicsBarChart: React.FC<MonthlyTopTopicsBarChartProps> = ({
   };
 
   return (
-    <div className="w-full bg-slate-900/50 rounded-xl border border-white/5 backdrop-blur overflow-hidden mb-8">
-      <div className="p-4 border-b border-white/5 flex justify-between items-center">
-        <h3 className="text-cyan-400 text-sm font-mono tracking-widest uppercase">每月 Top {topN} 活跃话题</h3>
-        <span className="text-xs text-gray-500">点击柱状图跳转到对应月份</span>
+    <div className="w-full bg-white/5 rounded-xl border border-white/10 backdrop-blur-md overflow-hidden">
+      <div className="px-4 md:px-6 pt-4 md:pt-5 flex flex-wrap justify-between items-baseline gap-x-4 gap-y-1">
+        <h3 className="text-lg font-bold text-white">每月 Top {topN} 活跃话题</h3>
+        <span className="text-xs text-gray-500">点击柱子跳转到对应月份</span>
       </div>
-      <div className="p-4">
+      <div className="p-2 md:p-4">
         <ReactECharts 
           option={option} 
           style={{ height: '320px', width: '100%' }}

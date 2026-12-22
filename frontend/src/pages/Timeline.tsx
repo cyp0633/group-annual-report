@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { useData } from '../contexts/DataContext';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import SiteNav from '../components/ui/SiteNav';
 import TimelineItem from '../components/TimelineItem';
 import MonthlyTopTopicsBarChart from '../components/viz/MonthlyTopTopicsBarChart';
 import TopicDetailModal from '../components/TopicDetailModal';
@@ -188,35 +189,29 @@ const Timeline: React.FC = () => {
     setExpandedMonths(prev => ({ ...prev, [month]: !prev[month] }));
   };
 
-  if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center">Loading History...</div>;
+  if (isLoading) return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center animate-pulse">Loading History...</div>;
 
   const monthList = Object.keys(groupedTimeline);
 
   return (
-    <div className="bg-slate-950 text-white font-sans selection:bg-cyan-500/30 h-screen flex flex-col">
-      {/* Navbar */}
-      <nav className="fixed top-0 left-0 w-full bg-black/80 backdrop-blur-md border-b border-white/5 z-50 px-6 py-4 flex justify-between items-center shrink-0">
-        <Link to="/" className="text-xl font-black tracking-tighter hover:text-cyan-400 transition-colors">
-          2025 REWIND
-        </Link>
-        <div className="flex gap-4 text-sm font-medium text-gray-400">
-          <Link to="/timeline" className="text-white">时间轴</Link>
-          <Link to="/graph" className="hover:text-white transition-colors">关系网</Link>
-          <Link to="/report" className="hover:text-white transition-colors">我的报告</Link>
-        </div>
-      </nav>
+    <div className="bg-black text-white font-sans selection:bg-cyan-500/30 h-screen flex flex-col relative">
+      {/* Background, same as the landing page */}
+      <div className="fixed inset-0 bg-[radial-gradient(ellipse_at_center,var(--tw-gradient-stops))] from-slate-900 via-black to-black pointer-events-none"></div>
+
+      {/* Site nav */}
+      <SiteNav className="fixed top-0 left-0 z-50" />
 
       {/* Month Navigation Sidebar - only visible on large screens */}
       {monthList.length > 0 && (
         <aside className="hidden xl:block fixed left-8 top-32 z-40 w-40">
-          <div className="bg-black/60 backdrop-blur-md border border-white/10 rounded-xl p-4 shadow-xl">
-            <h3 className="text-xs font-mono text-gray-400 mb-3 uppercase tracking-wider">月份导航</h3>
+          <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-3">
+            <h3 className="text-xs text-gray-500 mb-2 px-2 uppercase tracking-wider">月份导航</h3>
             <div className="space-y-1">
               {monthList.map((month) => (
                 <button
                   key={month}
                   onClick={() => scrollToMonth(month)}
-                  className="block w-full text-left text-sm text-gray-300 hover:text-cyan-400 hover:bg-cyan-950/30 px-2 py-1.5 rounded transition-colors"
+                  className="block w-full text-left text-sm font-mono text-gray-400 hover:text-white hover:bg-white/10 px-2 py-1.5 rounded-lg transition-colors"
                 >
                   {month}
                 </button>
@@ -227,7 +222,7 @@ const Timeline: React.FC = () => {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 w-full pt-20">
+      <div className="flex-1 w-full pt-14 relative">
         <GroupedVirtuoso
           ref={virtuosoRef}
           groupCounts={groupCounts}
@@ -238,10 +233,16 @@ const Timeline: React.FC = () => {
           components={{
             Header: () => (
               <div className="container mx-auto px-4 pt-4 pb-12 max-w-4xl">
+                <div className="mt-4 mb-10">
+                  <h1 className="text-3xl md:text-4xl font-black tracking-tighter text-white">话题时间线</h1>
+                  <p className="mt-2 text-sm text-gray-400">按月份回看群里聊过的话题，点开卡片看详情。</p>
+                </div>
+
                 {/* Navigator Chart */}
                 <div className="mb-12">
-                  <h2 className="text-2xl font-bold mb-6 text-transparent bg-clip-text bg-linear-to-r from-cyan-400 to-blue-500">
-                    每月话题热度排行
+                  <h2 className="text-2xl font-bold mb-5">
+                    <span aria-hidden="true" className="mr-2">📈</span>
+                    <span className="text-white">每月话题热度排行</span>
                   </h2>
                   <MonthlyTopTopicsBarChart topics={timeline} onMonthClick={scrollToMonth} topN={5} />
                 </div>
@@ -249,32 +250,34 @@ const Timeline: React.FC = () => {
                 {/* Activity Calendar Heatmap */}
                 {globalStats && globalStats.date_series && (
                   <div className="mb-12">
-                    <h2 className="text-xl font-bold mb-4 text-transparent bg-clip-text bg-linear-to-r from-purple-400 to-pink-500">
-                      活跃日历
+                    <h2 className="text-2xl font-bold mb-5">
+                      <span aria-hidden="true" className="mr-2">📅</span>
+                      <span className="text-white">活跃日历</span>
                     </h2>
-                    <YearCalendarHeatmap
-                      data={globalStats.date_series}
-                      onDayClick={(date) => setFilteredDate(date)}
-                    />
-                    {filteredDate && (
-                      <div className="mt-4 text-sm text-gray-400 text-center">
-                        已筛选: {filteredDate}
-                        <button
-                          onClick={() => setFilteredDate(null)}
-                          className="ml-3 text-cyan-400 hover:text-cyan-300 underline"
-                        >
-                          清除筛选
-                        </button>
+                    <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 md:p-6">
+                      <div className="flex items-center justify-between gap-3 mb-4">
+                        <span className="text-xs text-gray-500">点击某一天，只看当天的话题</span>
+                        {filteredDate && (
+                          <button
+                            onClick={() => setFilteredDate(null)}
+                            className="shrink-0 px-3 py-1 rounded-full text-xs border bg-cyan-400/20 border-cyan-400/40 text-cyan-200 hover:bg-cyan-400/30 transition-colors"
+                          >
+                            <span className="font-mono">{filteredDate}</span> · 清除筛选 ✕
+                          </button>
+                        )}
                       </div>
-                    )}
+                      <YearCalendarHeatmap
+                        data={globalStats.date_series}
+                        onDayClick={(date) => setFilteredDate(date)}
+                      />
+                    </div>
                   </div>
                 )}
-                <div className="absolute left-5.75 top-[600px] bottom-0 w-0.5 bg-linear-to-b from-cyan-500/50 via-slate-800 to-transparent pointer-events-none -z-10 hidden md:block"></div>
               </div>
             ),
             Footer: () => (
-              <div className="text-center text-gray-500 py-10">
-                - End of 2025 -
+              <div className="text-center text-xs text-gray-600 font-mono py-12">
+                — 全年话题到此为止 —
               </div>
             )
           }}
@@ -282,10 +285,10 @@ const Timeline: React.FC = () => {
           groupContent={(index) => {
             const month = Object.keys(groupedTimeline)[index];
             return (
-              <div className="pt-8 pb-4 bg-slate-950/95 backdrop-blur-sm z-30 container mx-auto max-w-4xl px-4 sticky top-0">
+              <div className="pt-8 pb-4 bg-black/85 backdrop-blur-md z-30 container mx-auto max-w-4xl px-4 sticky top-0">
                 <button
                   onClick={() => scrollToMonth(month)}
-                  className="inline-block cursor-pointer bg-cyan-950/90 backdrop-blur text-cyan-400 px-4 py-1 rounded-full text-sm font-mono border border-cyan-500/30 shadow-[0_0_15px_rgba(34,211,238,0.2)] hover:bg-cyan-900/90 hover:shadow-[0_0_20px_rgba(34,211,238,0.4)] transition-all"
+                  className="inline-block cursor-pointer bg-cyan-400/20 text-cyan-200 px-4 py-1 rounded-full text-sm font-mono font-bold border border-cyan-400/40 hover:bg-cyan-400/30 transition-colors"
                 >
                   {month}
                 </button>
@@ -300,16 +303,14 @@ const Timeline: React.FC = () => {
             return (
               <div className="container mx-auto max-w-4xl px-4 pl-8 md:pl-16 relative py-4">
                 {/* Visual Vertical Line segment for this item */}
-                <div className="absolute left-6 md:left-[23px] top-0 bottom-0 w-0.5 bg-slate-800/50 -z-10"></div>
+                <div className="absolute left-6 md:left-[23px] top-0 bottom-0 w-px bg-white/10"></div>
 
                 {item.type === 'cloud' && (
                   <div className="relative mb-4">
-                    <div className="absolute -left-[27px] md:-left-[41px] top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.5)] z-10" />
-                    <div className="border rounded-2xl bg-white/5 border-white/10 p-6 backdrop-blur-sm">
-                      <div className="flex items-center justify-between gap-4 mb-4">
-                        <div className="text-sm font-mono text-purple-300 bg-purple-950/30 px-2 py-1 rounded">
-                          本月词云
-                        </div>
+                    <div className="absolute -left-[27px] md:-left-[41px] top-7 w-4 h-4 rounded-full bg-black border-2 border-purple-400 z-10" />
+                    <div className="border rounded-xl bg-white/5 border-white/10 p-4 md:p-6 backdrop-blur-md">
+                      <div className="mb-4 text-lg font-bold text-white">
+                        <span aria-hidden="true" className="mr-2">☁️</span>本月词云
                       </div>
                       <WordCloudCanvas items={monthlyWordcloud?.[item.monthId] || []} seed={`month:${item.monthId}`} />
                     </div>
@@ -332,12 +333,12 @@ const Timeline: React.FC = () => {
                   <div className="pt-2">
                     <button
                       onClick={() => toggleMonth(item.month)}
-                      className={`group flex items-center gap-2 text-xs text-gray-500 hover:text-cyan-400 transition-colors bg-black/20 px-4 py-2 rounded-lg border border-white/5 hover:border-cyan-500/20 w-full md:w-auto ${item.count === -1 ? "justify-center" : ""}`}
+                      className="group flex items-center justify-center gap-2 text-xs text-gray-400 hover:text-white transition-colors bg-white/5 hover:bg-white/10 px-4 py-2 rounded-full border border-white/10 backdrop-blur-sm w-full md:w-auto"
                     >
                       {item.count > 0 ? (
                         <>
                           <ChevronDown size={14} className="group-hover:animate-bounce" />
-                          展开另外 {item.count} 个次要话题...
+                          展开另外{item.count}个次要话题……
                         </>
                       ) : (
                         "收起列表"

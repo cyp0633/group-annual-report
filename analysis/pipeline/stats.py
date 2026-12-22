@@ -1561,14 +1561,15 @@ def compute_media_stats(
         key=lambda x: x[1], reverse=True
     )[:3]
     
-    # Only the order is published: the counts are left out on purpose.
-    voice_chars_ranking = [
-        uid
-        for uid, _ in sorted(
-            [(uid, data["voice"]["char_count"]) for uid, data in user_media_stats.items() if data["voice"]["char_count"] > 0],
-            key=lambda x: (-x[1], x[0]),
-        )[:3]
-    ]
+    # Transcript length (CJK by character, Latin by word) and total duration in seconds
+    voice_chars_ranking = sorted(
+        [(uid, data["voice"]["char_count"]) for uid, data in user_media_stats.items() if data["voice"]["char_count"] > 0],
+        key=lambda x: (-x[1], x[0]),
+    )[:3]
+    voice_duration_ranking = sorted(
+        [(uid, data["voice"]["total_duration"]) for uid, data in user_media_stats.items() if data["voice"]["total_duration"] > 0],
+        key=lambda x: (-x[1], x[0]),
+    )[:3]
 
     voice_compare = None
     if previous_messages is not None:
@@ -1655,6 +1656,7 @@ def compute_media_stats(
         "rankings": {
             "voice_top3": voice_ranking,
             "voice_chars_top3": voice_chars_ranking,
+            "voice_duration_top3": voice_duration_ranking,
             "image_top3": image_ranking,
             "share_top3": share_ranking,
             "file_top3": file_ranking,

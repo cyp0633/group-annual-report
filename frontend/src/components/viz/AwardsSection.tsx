@@ -5,7 +5,7 @@ import UserAvatar from '../ui/UserAvatar';
 export interface HallOfFameEntry {
   userId: number;
   nickname: string;
-  value: string; // already formatted (e.g., '1.5分钟', '平均 8.7 字')
+  value: string; // already formatted (e.g., '1.5分钟', '平均8.7字')
 }
 
 export type HallOfFameWinners = HallOfFameEntry | HallOfFameEntry[] | null;
@@ -14,7 +14,6 @@ export interface HallOfFame {
   withdrawNinja: HallOfFameWinners;
   fastestResponder: HallOfFameWinners;
   mostInfluential: HallOfFameWinners;
-  nightOwlKing: HallOfFameWinners;
   conversationArchitect: HallOfFameWinners;
   networkHub: HallOfFameWinners;
   emojiArtist: HallOfFameWinners;
@@ -73,15 +72,6 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
         titleClass: 'text-purple-400',
         valuePrefix: '影响力 ',
         delay: 1.3,
-      },
-      {
-        key: 'nightOwlKing',
-        icon: '🌙',
-        title: '夜猫子之王',
-        containerClass: 'bg-gradient-to-br from-indigo-900/30 to-slate-900/30 backdrop-blur-md border border-indigo-500/30',
-        titleClass: 'text-indigo-400',
-        valuePrefix: '活跃时段 ',
-        delay: 1.4,
       },
       {
         key: 'conversationArchitect',
@@ -187,9 +177,10 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ delay: 1.1 }}
-        className="text-3xl font-bold mb-8 text-center text-transparent bg-clip-text bg-linear-to-r from-yellow-400 to-orange-500"
+        className="text-3xl font-bold mb-8 text-center"
       >
-        🏆 名人堂
+        <span aria-hidden="true" className="mr-2">🏆</span>
+        <span className="text-transparent bg-clip-text bg-linear-to-r from-yellow-400 to-orange-500">名人堂</span>
       </motion.h2>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">

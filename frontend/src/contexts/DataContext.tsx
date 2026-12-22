@@ -17,7 +17,8 @@ import type {
   MonthlyWordCloudMap,
   YearlyUserWordCloudMap,
   UserAnnualSummaryMap,
-  IllustrationManifest
+  IllustrationManifest,
+  TimeRhythm
 } from '../types/data';
 
 interface DataContextType {
@@ -42,6 +43,7 @@ interface DataContextType {
   userAnnualSummaries: UserAnnualSummaryMap | null;
   hallOfFame: any | null;
   illustrations: IllustrationManifest | null;
+  timeRhythm: TimeRhythm | null;
   isLoading: boolean;
   error: string | null;
   loadGraphData: () => Promise<void>;
@@ -61,6 +63,7 @@ interface DataContextType {
   loadUserAnnualSummaries: () => Promise<void>;
   loadHallOfFame: () => Promise<void>;
   loadIllustrations: () => Promise<void>;
+  loadTimeRhythm: () => Promise<void>;
 }
 
 const DataContext = createContext<DataContextType>({} as DataContextType);
@@ -87,6 +90,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userAnnualSummaries, setUserAnnualSummaries] = useState<UserAnnualSummaryMap | null>(null);
   const [hallOfFame, setHallOfFame] = useState<any | null>(null);
   const [illustrations, setIllustrations] = useState<IllustrationManifest | null>(null);
+  const [timeRhythm, setTimeRhythm] = useState<TimeRhythm | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -433,6 +437,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
+  const loadTimeRhythm = async () => runOnce('timeRhythm', !!timeRhythm, async () => {
+    try {
+      const res = await fetch('/data/time_rhythm.json');
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        setTimeRhythm(await res.json());
+      }
+    } catch (err) {
+      console.error('Failed to load time_rhythm', err);
+    }
+  });
+
   return (
     <DataContext.Provider value={{
       meta,
@@ -456,6 +472,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userAnnualSummaries,
       hallOfFame,
       illustrations,
+      timeRhythm,
       isLoading,
       error,
       loadGraphData,
@@ -475,6 +492,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadUserAnnualSummaries,
       loadHallOfFame,
       loadIllustrations,
+      loadTimeRhythm,
     }}>
       {children}
     </DataContext.Provider>

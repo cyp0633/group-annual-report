@@ -108,7 +108,7 @@ const SpotlightSearch: React.FC = () => {
                 <Search className="w-6 h-6 text-gray-400" />
                 <input
                   className="flex-1 bg-transparent text-xl text-white placeholder-gray-500 focus:outline-none"
-                  placeholder="搜索话题或群友..."
+                  placeholder="搜索话题或群友…"
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   autoFocus
@@ -147,7 +147,7 @@ const SpotlightSearch: React.FC = () => {
               
               {!query && (
                  <div className="p-4 text-xs text-gray-600 text-center">
-                   输入关键词搜索，支持拼音模糊匹配 (取决于 Fuse 配置)
+                   输入关键词搜索，支持拼音模糊匹配（取决于 Fuse 配置）
                  </div>
               )}
             </DialogPanel>

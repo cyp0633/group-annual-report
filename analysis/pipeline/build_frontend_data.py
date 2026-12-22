@@ -27,6 +27,7 @@ from .io import (
 )
 from .enrich_messages import enrich_messages_with_data
 from .keywords import compute_topic_keywords
+from .time_rhythm import compute_time_rhythm
 from .wordclouds import compute_wordcloud_data
 from .stats import (
     build_social_graph,
@@ -655,6 +656,13 @@ def main():
     # Write media statistics
     write_json(f"{args.out}/media_stats.json", media_stats)
 
+    # When the group talks: weekday x hour grid, daily rhythm and the time awards
+    time_rhythm = compute_time_rhythm(
+        enriched_messages,
+        nicknames={int(uid): u.get("nickname") or uid for uid, u in users.items()},
+    )
+    write_json(f"{args.out}/time_rhythm.json", time_rhythm)
+
     # --- Precompute Hall of Fame awards (most frontend cost first) ---
     def _nickname(uid: int) -> str:
         return users.get(str(uid), {}).get("nickname") or str(uid)
@@ -742,18 +750,6 @@ def main():
             _fmt_user(w["user_id"], f"{w.get('pagerank', 0):.2f}")
             for w in winners
         ]
-
-    # Night Owl King (latest chronotype hour among night owls)
-    night_owl_winners = []
-    night_owl_candidates = [s for s in user_messaging_items if s.get("chronotype_label") == "Night Owl"]
-    night_owl = _top_ties(night_owl_candidates, lambda s: s.get("chronotype_hour"), "desc")
-    if night_owl:
-        _, winners = night_owl
-        for w in winners:
-            hour = w.get("chronotype_hour", 0)
-            hour_int = int(math.floor(hour))
-            minutes = int(round((hour % 1) * 60))
-            night_owl_winners.append(_fmt_user(w["user_id"], f"{hour_int}:{minutes:02d}"))
 
     # Conversation Architect (most firestarter topics)
     conversation_architect_winners = []
@@ -885,7 +881,6 @@ def main():
         "withdrawNinja": _finalize_winners(withdraw_winners),
         "fastestResponder": _finalize_winners(fastest_responder_winners),
         "mostInfluential": _finalize_winners(most_influential_winners),
-        "nightOwlKing": _finalize_winners(night_owl_winners),
         "conversationArchitect": _finalize_winners(conversation_architect_winners),
         "networkHub": _finalize_winners(network_hub_winners),
         "emojiArtist": _finalize_winners(emoji_artist_winners),
@@ -921,6 +916,7 @@ def main():
     print("    - user_activity_metrics.json")
     print("    - user_checkin_streak_days.json")
     print("    - media_stats.json")
+    print("    - time_rhythm.json")
     print("    - hall_of_fame.json")
 
 

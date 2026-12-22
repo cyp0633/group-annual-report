@@ -58,6 +58,7 @@ from analysis.pipeline.stats import (
     compute_user_stats,
     enrich_topics,
 )
+from analysis.pipeline.time_rhythm import compute_time_rhythm
 from analysis.pipeline.wordclouds import compute_wordcloud_data
 
 
@@ -82,6 +83,7 @@ REQUIRED_FILES = [
     "wordcloud_user_yearly.json",
     "galaxy_segments.json",
     "hall_of_fame.json",
+    "time_rhythm.json",
     "user_annual_summaries.json",
 ]
 
@@ -352,6 +354,17 @@ def build_frontend_assets(
     media_stats_path = out_dir / "media_stats.json"
     write_json(str(media_stats_path), media_stats)
     written.append(media_stats_path)
+
+    # When the group talks: weekday x hour grid, daily rhythm and the time awards
+    time_rhythm_path = out_dir / "time_rhythm.json"
+    write_json(
+        str(time_rhythm_path),
+        compute_time_rhythm(
+            enriched_messages,
+            nicknames={uid: s.get("nickname") or str(uid) for uid, s in user_stats.items()},
+        ),
+    )
+    written.append(time_rhythm_path)
 
     # Write Hall of Fame: 闪撤忍者 (fastest withdraw speed) + 复读狂魔
     # Compute average withdraw time per user (require at least 3 withdrawals)

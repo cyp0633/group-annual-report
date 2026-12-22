@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { useData } from '../contexts/DataContext';
-import { Link } from 'react-router-dom';
+import SiteNav from '../components/ui/SiteNav';
 import UserAvatar from '../components/ui/UserAvatar';
 
 const SocialGraph: React.FC = () => {
@@ -170,26 +170,14 @@ const SocialGraph: React.FC = () => {
     });
 
     return {
-      backgroundColor: '#0a0a0a',
-      title: {
-        text: '群聊引力场',
-        subtext: '基于回复关系构建 · 节点大小代表连接数 · 颜色表示影响力',
-        left: 'center',
-        top: 20,
-        textStyle: { 
-          color: '#fff',
-          fontSize: 24,
-          fontWeight: 'bold'
-        },
-        subtextStyle: { 
-          color: '#888',
-          fontSize: 13
-        }
-      },
+      backgroundColor: 'transparent',
       tooltip: {
         trigger: 'item',
-        backgroundColor: 'rgba(0,0,0,0.9)',
-        borderColor: '#333',
+        backgroundColor: 'rgba(0,0,0,0.85)',
+        borderColor: 'rgba(255,255,255,0.1)',
+        borderRadius: 12,
+        padding: 0,
+        extraCssText: 'backdrop-filter: blur(12px);',
         textStyle: { color: '#fff' },
         formatter: (params: any) => {
           if (params.dataType === 'node') {
@@ -198,20 +186,19 @@ const SocialGraph: React.FC = () => {
             const avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${node.id}&s=100`;
             
             if (centrality) {
-              const influence = centrality.pagerank > 0.01 ? '⭐'.repeat(Math.min(5, Math.ceil(centrality.pagerank * 200))) : '☆';
               return `
                 <div style="padding: 12px; min-width: 200px;">
                   <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
-                    <img src="${avatarUrl}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 2px solid #4FC3F7;" onerror="this.style.display='none'"/>
-                    <div style="font-weight: bold; font-size: 14px; color: #4FC3F7;">${node.name}</div>
+                    <img src="${avatarUrl}" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 1px solid rgba(255,255,255,0.2);" onerror="this.style.display='none'"/>
+                    <div style="font-weight: bold; font-size: 14px; color: #fff;">${node.name}</div>
                   </div>
-                  <div style="border-top: 1px solid #333; padding-top: 8px; margin-top: 4px;">
-                    <div style="margin: 4px 0;"><span style="color: #888;">互动权重:</span> <span style="color: #4FC3F7; font-weight: bold;">${centrality.degree.toLocaleString()}</span></div>
-                    <div style="margin: 4px 0;"><span style="color: #888;">影响力:</span> ${influence} <span style="color: #FFB74D; font-weight: bold;">${centrality.pagerank.toFixed(4)}</span></div>
-                    <div style="margin: 4px 0;"><span style="color: #888;">桥梁分数:</span> <span style="color: #BA68C8; font-weight: bold;">${centrality.betweenness_centrality.toFixed(4)}</span></div>
+                  <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 8px; margin-top: 4px;">
+                    <div style="margin: 4px 0;"><span style="color: #9ca3af;">互动权重</span> <span style="color: #67e8f9; font-weight: bold; font-family: ui-monospace, monospace;">${centrality.degree.toLocaleString()}</span></div>
+                    <div style="margin: 4px 0;"><span style="color: #9ca3af;">影响力</span> <span style="color: #fcd34d; font-weight: bold; font-family: ui-monospace, monospace;">${centrality.pagerank.toFixed(4)}</span></div>
+                    <div style="margin: 4px 0;"><span style="color: #9ca3af;">桥梁分数</span> <span style="color: #d8b4fe; font-weight: bold; font-family: ui-monospace, monospace;">${centrality.betweenness_centrality.toFixed(4)}</span></div>
                   </div>
-                  <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #333; font-size: 11px; color: #666;">
-                    💡 点击节点高亮其关系网络
+                  <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.1); font-size: 11px; color: #6b7280;">
+                    点击节点高亮其关系网络
                   </div>
                 </div>
               `;
@@ -221,8 +208,8 @@ const SocialGraph: React.FC = () => {
             const edge = params.data;
             return `
               <div style="padding: 8px;">
-                <div style="font-size: 12px; color: #888;">互动强度</div>
-                <div style="font-size: 16px; font-weight: bold; color: #4FC3F7;">${edge.value}</div>
+                <div style="font-size: 12px; color: #9ca3af;">互动强度</div>
+                <div style="font-size: 16px; font-weight: bold; color: #67e8f9; font-family: ui-monospace, monospace;">${edge.value}</div>
               </div>
             `;
           }
@@ -234,6 +221,11 @@ const SocialGraph: React.FC = () => {
         {
           type: 'graph',
           layout: layoutMode,
+          // Keep the graph clear of the header and the filter panel
+          top: isMobile ? 170 : 190,
+          bottom: isMobile ? 160 : 170,
+          left: isMobile ? 40 : 120,
+          right: isMobile ? 40 : 120,
           data: nodes,
           links: edges,
           roam: true,
@@ -291,354 +283,294 @@ const SocialGraph: React.FC = () => {
       animationDuration: 1000,
       animationEasingUpdate: 'quinticInOut'
     };
-  }, [graphData, nodeStats, filterMinWeight, layoutMode, selectedNode]);
+  }, [graphData, nodeStats, filterMinWeight, layoutMode, selectedNode, isMobile]);
 
-  if (isLoading && !graphData) return <div className="min-h-screen bg-black flex items-center justify-center text-cyan-400">Loading Neural Network...</div>;
 
   // Top stats for display
   const topStats = useMemo(() => {
     if (!socialCentrality || !users) return null;
-    
+
     const centralities = Object.values(socialCentrality);
-    const sortedByPageRank = [...centralities].sort((a, b) => b.pagerank - a.pagerank);
-    const sortedByBetweenness = [...centralities].sort((a, b) => b.betweenness_centrality - a.betweenness_centrality);
-    const sortedByDegree = [...centralities].sort((a, b) => b.degree - a.degree);
-    
+    const withName = (c: typeof centralities[number]) => ({
+      ...c,
+      nickname: users[c.user_id]?.nickname || String(c.user_id),
+    });
+
     return {
-      topInfluential: sortedByPageRank.slice(0, 5).map(c => ({
-        ...c,
-        nickname: users[c.user_id]?.nickname || String(c.user_id)
-      })),
-      topBridge: sortedByBetweenness.slice(0, 5).map(c => ({
-        ...c,
-        nickname: users[c.user_id]?.nickname || String(c.user_id)
-      })),
-      topConnected: sortedByDegree.slice(0, 5).map(c => ({
-        ...c,
-        nickname: users[c.user_id]?.nickname || String(c.user_id)
-      })),
+      topInfluential: [...centralities].sort((a, b) => b.pagerank - a.pagerank).slice(0, 5).map(withName),
+      topBridge: [...centralities].sort((a, b) => b.betweenness_centrality - a.betweenness_centrality).slice(0, 5).map(withName),
+      topConnected: [...centralities].sort((a, b) => b.degree - a.degree).slice(0, 5).map(withName),
     };
   }, [socialCentrality, users]);
 
-  // Handle node click
+  // Handle node click: clicking the selected node again clears the highlight
   const onChartClick = (params: any) => {
     if (params.dataType === 'node') {
       const clickedNodeId = params.data.id;
-      if (clickedNodeId === selectedNode) {
-        // Deselect - restore normal view
-        setSelectedNode(null);
-      } else {
-        // Select new node
-        setSelectedNode(clickedNodeId);
-      }
+      setSelectedNode(clickedNodeId === selectedNode ? null : clickedNodeId);
     }
   };
 
+  if (isLoading && !graphData) {
+    return <div className="min-h-screen bg-black text-cyan-400 flex items-center justify-center animate-pulse">Loading Network...</div>;
+  }
 
+  const nodeCount = graphData?.nodes.filter(n => nodeStats?.nodeWeights[n.id]).length || 0;
+  const edgeCount = graphData?.edges.filter(e => (e.value || e.weight || 1) >= filterMinWeight).length || 0;
+  const sliderPct = ((filterMinWeight - 1) / 19) * 100;
+
+  const pill = (active: boolean) => [
+    'px-3 md:px-4 py-1.5 md:py-2 rounded-full text-xs md:text-sm border backdrop-blur-sm transition-colors',
+    active
+      ? 'bg-cyan-400/20 border-cyan-400/40 text-cyan-200'
+      : 'bg-white/5 border-white/10 text-gray-400 hover:text-white hover:bg-white/10',
+  ].join(' ');
+
+  const rankings = topStats ? [
+    {
+      key: 'influential',
+      icon: '👑',
+      title: '最具影响力',
+      desc: '基于PageRank算法，综合考虑连接数量与质量',
+      titleClass: 'text-yellow-300',
+      rows: topStats.topInfluential.map(u => ({ id: u.user_id, nickname: u.nickname, value: u.pagerank.toFixed(4), unit: '' })),
+    },
+    {
+      key: 'bridge',
+      icon: '🌉',
+      title: '最佳桥梁',
+      desc: '连接不同圈子的关键人物，促进信息跨群体传播',
+      titleClass: 'text-purple-300',
+      rows: topStats.topBridge.map(u => ({ id: u.user_id, nickname: u.nickname, value: u.betweenness_centrality.toFixed(4), unit: '' })),
+    },
+    {
+      key: 'connected',
+      icon: '💬',
+      title: '互动之王',
+      desc: '互动消息总量最多的活跃成员',
+      titleClass: 'text-cyan-300',
+      rows: topStats.topConnected.map(u => ({ id: u.user_id, nickname: u.nickname, value: u.degree.toLocaleString(), unit: '条' })),
+    },
+  ] : [];
+
+  const panelClass = 'bg-black/70 backdrop-blur-md border border-white/10 rounded-xl';
 
   return (
-    <div className="min-h-screen bg-linear-to-brom-slate-950 via-slate-900 to-black relative overflow-hidden">
-       {/* Animated background */}
-       <div className="absolute inset-0 opacity-20">
-         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,var(--tw-gradient-stops))] from-cyan-900/20 via-transparent to-transparent"></div>
-       </div>
+    <div className="h-screen bg-black text-white relative overflow-hidden">
+      {/* Background, same as the landing page */}
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,var(--tw-gradient-stops))] from-slate-900 via-black to-black"></div>
 
-       {/* Mobile Notice */}
-       {isMobile && showMobileNotice && (
-         <div className="absolute top-16 left-1/2 -translate-x-1/2 w-[90vw] max-w-sm bg-linear-to-r from-orange-600/95 to-red-600/95 backdrop-blur-xl border border-orange-400/30 rounded-2xl p-4 z-30 shadow-2xl">
-           <div className="flex items-start gap-3">
-             <span className="text-3xl shrink-0">📱</span>
-             <div className="flex-1">
-               <h4 className="font-bold text-white mb-2">移动设备提示</h4>
-               <p className="text-sm text-white/90 leading-relaxed mb-3">
-                 此页面在大屏幕设备上体验更佳。移动端可用双指缩放和拖动操作。
-               </p>
-               <button
-                 onClick={() => setShowMobileNotice(false)}
-                 className="text-xs px-3 py-1.5 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white font-semibold"
-               >
-                 知道了
-               </button>
-             </div>
-             <button
-               onClick={() => setShowMobileNotice(false)}
-               className="text-white/70 hover:text-white transition-colors text-xl leading-none"
-             >
-               ×
-             </button>
-           </div>
-         </div>
-       )}
+      {/* Site nav */}
+      <SiteNav className="absolute top-0 left-0 z-30" />
 
-       {/* Navbar Overlay */}
-       <div className="absolute top-0 left-0 w-full z-20 p-2 md:p-4 flex justify-between items-start pointer-events-none">
-          <Link to="/" className="text-white font-bold pointer-events-auto px-3 md:px-5 py-2 md:py-2.5 text-sm md:text-base bg-linear-to-r from-slate-800/80 to-slate-900/80 rounded-full backdrop-blur-xl hover:from-cyan-600/80 hover:to-blue-600/80 transition-all duration-300 shadow-lg border border-white/10">
-            ← 返回
-          </Link>
-          <div className="flex flex-col gap-2 pointer-events-auto max-w-md">
-            {/* Control buttons */}
-            <div className="flex gap-1 md:gap-2 justify-end flex-wrap">
-              {!isMobile && (
+      {/* Page title and graph controls, under the nav */}
+      <div className="absolute top-14 left-0 w-full z-20 px-3 md:px-6 pt-3 md:pt-4 flex justify-between items-start gap-3 pointer-events-none">
+        <div className="min-w-0">
+          <h1 className="text-xl md:text-3xl font-black tracking-tighter text-white">群聊引力场</h1>
+          <p className="hidden md:block mt-1 text-sm text-gray-400 font-light">基于回复关系构建，节点大小代表连接数，颜色表示影响力</p>
+        </div>
+
+        <div className="flex flex-col gap-2 items-end pointer-events-auto shrink-0">
+          <div className="flex gap-2 flex-wrap justify-end">
+            {!isMobile && (
+              <button onClick={() => setShowHelp(!showHelp)} className={pill(showHelp)}>
+                帮助
+              </button>
+            )}
+            <button onClick={() => setShowStats(!showStats)} className={pill(showStats)}>
+              排行榜
+            </button>
+            <div className="flex rounded-full border border-white/10 bg-white/5 backdrop-blur-sm p-0.5" role="tablist" aria-label="布局">
+              {([['circular', '圆形'], ['force', '力导向']] as const).map(([mode, label]) => (
                 <button
-                  onClick={() => setShowHelp(!showHelp)}
-                  className="text-white text-xs md:text-sm px-2 md:px-4 py-1.5 md:py-2 bg-linear-to-r from-purple-600/80 to-pink-600/80 rounded-full backdrop-blur-xl hover:from-purple-500/80 hover:to-pink-500/80 transition-all duration-300 shadow-lg border border-white/10"
+                  key={mode}
+                  role="tab"
+                  aria-selected={layoutMode === mode}
+                  onClick={() => setLayoutMode(mode)}
+                  className={[
+                    'px-3 py-1 md:py-1.5 rounded-full text-xs md:text-sm transition-colors',
+                    layoutMode === mode ? 'bg-cyan-400/20 text-cyan-200' : 'text-gray-400 hover:text-white',
+                  ].join(' ')}
                 >
-                  {showHelp ? '📖' : '💡'}
-                  <span className="hidden sm:inline ml-1">{showHelp ? '隐藏' : '显示'} 帮助</span>
+                  {label}
                 </button>
-              )}
-              <button
-                onClick={() => setShowStats(!showStats)}
-                className="text-white text-xs md:text-sm px-2 md:px-4 py-1.5 md:py-2 bg-linear-to-r from-cyan-600/80 to-blue-600/80 rounded-full backdrop-blur-xl hover:from-cyan-500/80 hover:to-blue-500/80 transition-all duration-300 shadow-lg border border-white/10"
-              >
-                {showStats ? '📊' : '📈'}
-                <span className="hidden sm:inline ml-1">{showStats ? '隐藏' : '显示'} 排行榜</span>
-              </button>
-              <button
-                onClick={() => setLayoutMode(layoutMode === 'force' ? 'circular' : 'force')}
-                className="text-white text-xs md:text-sm px-2 md:px-4 py-1.5 md:py-2 bg-linear-to-r from-orange-600/80 to-red-600/80 rounded-full backdrop-blur-xl hover:from-orange-500/80 hover:to-red-500/80 transition-all duration-300 shadow-lg border border-white/10"
-              >
-                {layoutMode === 'force' ? '🔄' : '⚡'}
-                <span className="hidden sm:inline ml-1">{layoutMode === 'force' ? '圆形' : '力导向'}</span>
-              </button>
-            </div>
-            {/* Stats display */}
-            <div className="flex gap-1 md:gap-2 justify-end text-[10px] md:text-xs">
-              <div className="text-gray-300 px-2 md:px-4 py-1.5 md:py-2 bg-black/60 rounded-full backdrop-blur-xl border border-white/10 shadow-lg">
-                 节点: <span className="font-bold text-cyan-400">{graphData?.nodes.filter(n => nodeStats?.nodeWeights[n.id]).length || 0}</span>
-              </div>
-              <div className="text-gray-300 px-2 md:px-4 py-1.5 md:py-2 bg-black/60 rounded-full backdrop-blur-xl border border-white/10 shadow-lg">
-                 连接: <span className="font-bold text-blue-400">{graphData?.edges.filter(e => (e.value || e.weight || 1) >= filterMinWeight).length || 0}</span>
-              </div>
+              ))}
             </div>
           </div>
-       </div>
+          <div className="flex gap-2 text-[11px] md:text-xs text-gray-500">
+            <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full backdrop-blur-sm">
+              节点<span className="font-mono font-bold text-cyan-300">{nodeCount}</span>
+            </span>
+            <span className="px-3 py-1 bg-white/5 border border-white/10 rounded-full backdrop-blur-sm">
+              连接<span className="font-mono font-bold text-purple-300">{edgeCount}</span>
+            </span>
+          </div>
+        </div>
+      </div>
 
-       {/* Help Panel */}
-       {showHelp && !isMobile && (
-         <div className="absolute top-24 left-4 w-80 bg-linear-to-br from-slate-900/95 to-slate-800/95 backdrop-blur-xl border border-cyan-500/30 rounded-2xl p-6 z-20 shadow-2xl">
-           <div className="flex items-center justify-between mb-4">
-             <h3 className="text-xl font-bold bg-linear-to-r from-cyan-400 to-blue-400 bg-clip-text text-transparent">
-               💡 使用指南
-             </h3>
-             <button onClick={() => setShowHelp(false)} className="text-gray-400 hover:text-white transition-colors">✕</button>
-           </div>
-           
-           <div className="space-y-4 text-sm text-gray-300">
-             <div className="flex items-start gap-3 p-3 bg-white/5 rounded-lg">
-               <span className="text-2xl">🎨</span>
-               <div>
-                 <div className="font-semibold text-white mb-1">节点颜色</div>
-                 <div className="text-xs leading-relaxed">
-                   <span className="inline-block w-3 h-3 rounded-full bg-blue-500 mr-1"></span>蓝色 = 影响力低<br/>
-                   <span className="inline-block w-3 h-3 rounded-full bg-cyan-400 mr-1"></span>青色 = 影响力中等<br/>
-                   <span className="inline-block w-3 h-3 rounded-full bg-yellow-400 mr-1"></span>黄色 = 影响力高<br/>
-                   <span className="inline-block w-3 h-3 rounded-full bg-orange-500 mr-1"></span>橙色 = 超高影响力
-                 </div>
-               </div>
-             </div>
+      {/* Mobile Notice */}
+      {isMobile && showMobileNotice && (
+        <div className={`absolute top-40 left-1/2 -translate-x-1/2 w-[90vw] max-w-sm p-4 z-30 ${panelClass}`}>
+          <div className="flex items-start gap-3">
+            <span className="text-2xl shrink-0">📱</span>
+            <div className="flex-1 text-left">
+              <h4 className="font-bold text-white mb-1">移动设备提示</h4>
+              <p className="text-sm text-gray-400 leading-relaxed mb-3">
+                此页面在大屏幕设备上体验更佳。移动端可用双指缩放和拖动操作。
+              </p>
+              <button
+                onClick={() => setShowMobileNotice(false)}
+                className="text-xs px-4 py-1.5 bg-white text-black rounded-full font-bold"
+              >
+                知道了
+              </button>
+            </div>
+            <button
+              onClick={() => setShowMobileNotice(false)}
+              aria-label="关闭"
+              className="text-gray-500 hover:text-white transition-colors text-xl leading-none"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
-             <div className="flex items-start gap-3 p-3 bg-white/5 rounded-lg">
-               <span className="text-2xl">📏</span>
-               <div>
-                 <div className="font-semibold text-white mb-1">节点大小</div>
-                 <div className="text-xs">节点越大，说明该成员的互动连接越多</div>
-               </div>
-             </div>
+      {/* Help Panel */}
+      {showHelp && !isMobile && (
+        <div className={`absolute top-44 left-6 w-80 p-5 z-20 ${panelClass}`}>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-bold text-white">
+              <span aria-hidden="true" className="mr-2">💡</span>使用指南
+            </h3>
+            <button onClick={() => setShowHelp(false)} aria-label="关闭" className="text-gray-500 hover:text-white transition-colors">✕</button>
+          </div>
 
-             <div className="flex items-start gap-3 p-3 bg-white/5 rounded-lg">
-               <span className="text-2xl">🖱️</span>
-               <div>
-                 <div className="font-semibold text-white mb-1">交互操作</div>
-                 <div className="text-xs leading-relaxed">
-                   • 拖动画布 = 移动视图<br/>
-                   • 滚轮 = 缩放<br/>
-                   • 悬停节点 = 查看详情<br/>
-                   • 点击节点 = 高亮关系网
-                 </div>
-               </div>
-             </div>
+          <div className="space-y-3 text-sm">
+            <div className="bg-white/5 border border-white/10 rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-2">节点颜色（影响力）</div>
+              <div className="h-2 rounded-full bg-linear-to-r from-[rgb(30,50,100)] via-[rgb(200,200,150)] to-[rgb(255,80,0)]"></div>
+              <div className="flex justify-between mt-1.5 text-xs text-gray-400">
+                <span>低</span><span>中</span><span>高</span>
+              </div>
+            </div>
 
-             <div className="flex items-start gap-3 p-3 bg-white/5 rounded-lg">
-               <span className="text-2xl">🔧</span>
-               <div>
-                 <div className="font-semibold text-white mb-1">过滤选项</div>
-                 <div className="text-xs">调整下方滑块可过滤弱连接，使图表更清晰</div>
-               </div>
-             </div>
-           </div>
-         </div>
-       )}
+            <div className="bg-white/5 border border-white/10 rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">节点大小</div>
+              <div className="text-xs text-gray-300">节点越大，说明该成员的互动连接越多</div>
+            </div>
 
-       {/* Filter Control */}
-       <div className="absolute bottom-4 md:bottom-8 left-1/2 -translate-x-1/2 w-[90vw] md:w-96 bg-linear-to-r from-slate-900/95 to-slate-800/95 backdrop-blur-xl border border-white/20 rounded-2xl p-3 md:p-5 z-20 shadow-2xl">
-         <div className="flex items-center justify-between mb-2 md:mb-3">
-           <span className="text-xs md:text-sm font-semibold text-gray-300">连接强度过滤</span>
-           <span className="text-base md:text-lg font-bold text-cyan-400">≥ {filterMinWeight}</span>
-         </div>
-         <input
-           type="range"
-           min="1"
-           max="20"
-           value={filterMinWeight}
-           onChange={(e) => setFilterMinWeight(Number(e.target.value))}
-           className="w-full h-2 bg-linear-to-r from-blue-900 to-cyan-600 rounded-lg appearance-none cursor-pointer slider"
-           style={{
-             background: `linear-gradient(to right, #0ea5e9 0%, #06b6d4 ${((filterMinWeight - 1) / 19) * 100}%, #1e293b ${((filterMinWeight - 1) / 19) * 100}%, #1e293b 100%)`
-           }}
-         />
-         <div className="flex justify-between mt-2 text-xs text-gray-500">
-           <span>显示全部</span>
-           <span>仅强连接</span>
-         </div>
-       </div>
+            <div className="bg-white/5 border border-white/10 rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">交互操作</div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-gray-300">
+                <span><span className="text-gray-500">拖动</span>移动视图</span>
+                <span><span className="text-gray-500">滚轮</span>缩放</span>
+                <span><span className="text-gray-500">悬停</span>查看详情</span>
+                <span><span className="text-gray-500">点击</span>高亮关系网</span>
+              </div>
+            </div>
 
-       {/* Stats Panel */}
-       {showStats && topStats && (
-         <div className="absolute top-16 md:top-24 right-2 md:right-4 w-[90vw] max-w-sm md:w-96 bg-linear-to-br from-slate-900/95 to-slate-800/95 backdrop-blur-xl border border-cyan-500/30 rounded-2xl p-4 md:p-6 z-20 max-h-[70vh] md:max-h-[80vh] overflow-y-auto shadow-2xl custom-scrollbar">
-           <div className="flex items-center justify-between mb-5">
-             <h3 className="text-xl font-bold bg-linear-to-r from-cyan-400 to-blue-400 bg-clip-text text-transparent">
-               📊 网络排行榜
-             </h3>
-             <button onClick={() => setShowStats(false)} className="text-gray-400 hover:text-white transition-colors">✕</button>
-           </div>
-           
-           <div className="space-y-5">
-             {/* Most Influential */}
-             <div className="bg-linear-to-br from-yellow-900/20 to-orange-900/20 rounded-xl p-4 border border-yellow-500/20">
-               <div className="flex items-center gap-2 mb-3">
-                 <span className="text-2xl">👑</span>
-                 <h4 className="text-sm font-bold text-yellow-400 uppercase tracking-wider">最具影响力</h4>
-               </div>
-               <div className="text-xs text-gray-400 mb-3 leading-relaxed">
-                 基于 PageRank 算法计算，综合考虑连接数量与质量
-               </div>
-               <div className="space-y-2">
-                 {topStats.topInfluential.map((u, idx) => (
-                   <div 
-                     key={u.user_id} 
-                     className="flex items-center justify-between bg-black/30 p-3 rounded-lg hover:bg-black/50 transition-all cursor-pointer group"
-                     onClick={() => setSelectedNode(String(u.user_id))}
-                   >
-                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                       <span className="text-yellow-400 font-bold text-sm shrink-0">#{idx + 1}</span>
-                       <UserAvatar userId={u.user_id} nickname={u.nickname} className="w-6 h-6 text-[10px]" />
-                       <span className="text-gray-200 text-sm truncate group-hover:text-white transition-colors">
-                         {u.nickname}
-                       </span>
-                     </div>
-                     <div className="flex items-center gap-2 shrink-0">
-                       <span className="text-yellow-400 font-mono text-xs font-bold">{u.pagerank.toFixed(4)}</span>
-                       <span className="text-yellow-400">{'⭐'.repeat(Math.min(3, idx === 0 ? 3 : idx === 1 ? 2 : 1))}</span>
-                     </div>
-                   </div>
-                 ))}
-               </div>
-             </div>
-             
-             {/* Best Bridge */}
-             <div className="bg-linear-to-br from-purple-900/20 to-pink-900/20 rounded-xl p-4 border border-purple-500/20">
-               <div className="flex items-center gap-2 mb-3">
-                 <span className="text-2xl">🌉</span>
-                 <h4 className="text-sm font-bold text-purple-400 uppercase tracking-wider">最佳桥梁</h4>
-               </div>
-               <div className="text-xs text-gray-400 mb-3 leading-relaxed">
-                 连接不同圈子的关键人物，促进信息跨群体传播
-               </div>
-               <div className="space-y-2">
-                 {topStats.topBridge.map((u, idx) => (
-                   <div 
-                     key={u.user_id} 
-                     className="flex items-center justify-between bg-black/30 p-3 rounded-lg hover:bg-black/50 transition-all cursor-pointer group"
-                     onClick={() => setSelectedNode(String(u.user_id))}
-                   >
-                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                       <span className="text-purple-400 font-bold text-sm shrink-0">#{idx + 1}</span>
-                       <UserAvatar userId={u.user_id} nickname={u.nickname} className="w-6 h-6 text-[10px]" />
-                       <span className="text-gray-200 text-sm truncate group-hover:text-white transition-colors">
-                         {u.nickname}
-                       </span>
-                     </div>
-                     <span className="text-purple-400 font-mono text-xs font-bold shrink-0">{u.betweenness_centrality.toFixed(4)}</span>
-                   </div>
-                 ))}
-               </div>
-             </div>
-             
-             {/* Most Active Interactions */}
-             <div className="bg-linear-to-br from-cyan-900/20 to-blue-900/20 rounded-xl p-4 border border-cyan-500/20">
-               <div className="flex items-center gap-2 mb-3">
-                 <span className="text-2xl">💬</span>
-                 <h4 className="text-sm font-bold text-cyan-400 uppercase tracking-wider">互动之王</h4>
-               </div>
-               <div className="text-xs text-gray-400 mb-3 leading-relaxed">
-                 互动消息总量最多的活跃成员
-               </div>
-               <div className="space-y-2">
-                 {topStats.topConnected.map((u, idx) => (
-                   <div 
-                     key={u.user_id} 
-                     className="flex items-center justify-between bg-black/30 p-3 rounded-lg hover:bg-black/50 transition-all cursor-pointer group"
-                     onClick={() => setSelectedNode(String(u.user_id))}
-                   >
-                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                       <span className="text-cyan-400 font-bold text-sm shrink-0">#{idx + 1}</span>
-                       <UserAvatar userId={u.user_id} nickname={u.nickname} className="w-6 h-6 text-[10px]" />
-                       <span className="text-gray-200 text-sm truncate group-hover:text-white transition-colors">
-                         {u.nickname}
-                       </span>
-                     </div>
-                     <div className="flex items-center gap-2 shrink-0">
-                       <span className="text-cyan-400 font-mono text-sm font-bold">{u.degree.toLocaleString()}</span>
-                       <span className="text-gray-500 text-xs">条</span>
-                     </div>
-                   </div>
-                 ))}
-               </div>
-             </div>
-           </div>
-         </div>
-       )}
-       
-       <ReactECharts 
-         ref={chartRef}
-         option={option} 
-         style={{ height: '100vh', width: '100%' }}
-         onEvents={{ click: onChartClick }}
-         opts={{ renderer: 'canvas' }}
-       />
+            <div className="bg-white/5 border border-white/10 rounded-lg p-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">过滤</div>
+              <div className="text-xs text-gray-300">调整下方滑块可过滤弱连接，使图表更清晰</div>
+            </div>
+          </div>
+        </div>
+      )}
 
-       {/* Custom CSS for scrollbar */}
-       <style>{`
-         .custom-scrollbar::-webkit-scrollbar {
-           width: 8px;
-         }
-         .custom-scrollbar::-webkit-scrollbar-track {
-           background: rgba(0, 0, 0, 0.2);
-           border-radius: 10px;
-         }
-         .custom-scrollbar::-webkit-scrollbar-thumb {
-           background: rgba(6, 182, 212, 0.5);
-           border-radius: 10px;
-         }
-         .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-           background: rgba(6, 182, 212, 0.8);
-         }
-         .slider::-webkit-slider-thumb {
-           appearance: none;
-           width: 20px;
-           height: 20px;
-           background: linear-gradient(135deg, #06b6d4, #0ea5e9);
-           border-radius: 50%;
-           cursor: pointer;
-           box-shadow: 0 0 10px rgba(6, 182, 212, 0.8);
-           transition: all 0.3s;
-         }
-         .slider::-webkit-slider-thumb:hover {
-           transform: scale(1.2);
-           box-shadow: 0 0 20px rgba(6, 182, 212, 1);
-         }
-       `}</style>
+      {/* Filter Control */}
+      <div className={`absolute bottom-4 md:bottom-8 left-1/2 -translate-x-1/2 w-[90vw] md:w-96 p-4 z-20 ${panelClass}`}>
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-xs text-gray-500 uppercase tracking-wider">连接强度过滤</span>
+          <span className="font-mono font-bold text-cyan-300">≥ {filterMinWeight}</span>
+        </div>
+        <input
+          type="range"
+          min="1"
+          max="20"
+          value={filterMinWeight}
+          onChange={(e) => setFilterMinWeight(Number(e.target.value))}
+          aria-label="连接强度过滤"
+          className="graph-slider w-full h-1.5 rounded-full appearance-none cursor-pointer"
+          style={{
+            background: `linear-gradient(to right, #22d3ee 0%, #22d3ee ${sliderPct}%, rgba(255,255,255,0.1) ${sliderPct}%, rgba(255,255,255,0.1) 100%)`
+          }}
+        />
+        <div className="flex justify-between mt-2 text-xs text-gray-500">
+          <span>显示全部</span>
+          <span>仅强连接</span>
+        </div>
+      </div>
+
+      {/* Stats Panel */}
+      {showStats && topStats && (
+        <div className={`absolute top-36 md:top-44 right-3 md:right-6 w-[calc(100vw-1.5rem)] max-w-sm md:w-96 p-4 md:p-5 z-20 max-h-[calc(100vh-16rem)] md:max-h-[calc(100vh-20rem)] overflow-y-auto ${panelClass}`}>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-bold text-white">
+              <span aria-hidden="true" className="mr-2">📊</span>网络排行榜
+            </h3>
+            <button onClick={() => setShowStats(false)} aria-label="关闭" className="text-gray-500 hover:text-white transition-colors">✕</button>
+          </div>
+
+          <div className="space-y-4">
+            {rankings.map(r => (
+              <div key={r.key} className="bg-white/5 border border-white/10 rounded-xl p-3">
+                <h4 className={`text-sm font-bold ${r.titleClass}`}>
+                  <span aria-hidden="true" className="mr-1.5">{r.icon}</span>{r.title}
+                </h4>
+                <div className="text-xs text-gray-500 mt-0.5 mb-3">{r.desc}</div>
+                <div className="space-y-1.5">
+                  {r.rows.map((u, idx) => (
+                    <button
+                      key={u.id}
+                      onClick={() => setSelectedNode(String(u.id))}
+                      className={[
+                        'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors',
+                        selectedNode === String(u.id) ? 'bg-cyan-400/15' : 'bg-black/20 hover:bg-white/10',
+                      ].join(' ')}
+                    >
+                      <span className="w-5 text-center font-mono text-xs text-gray-500 shrink-0">{idx + 1}</span>
+                      <UserAvatar userId={u.id} nickname={u.nickname} className="w-7 h-7 text-[10px]" />
+                      <span className="flex-1 min-w-0 text-sm text-gray-200 truncate">{u.nickname}</span>
+                      <span className={`font-mono text-xs font-bold shrink-0 ${r.titleClass}`}>
+                        {u.value}{u.unit && <span className="ml-0.5 text-gray-500 font-normal">{u.unit}</span>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <ReactECharts
+        ref={chartRef}
+        option={option}
+        style={{ height: '100vh', width: '100%' }}
+        onEvents={{ click: onChartClick }}
+        opts={{ renderer: 'canvas' }}
+      />
+
+      <style>{`
+        .graph-slider::-webkit-slider-thumb {
+          appearance: none;
+          width: 16px;
+          height: 16px;
+          background: #fff;
+          border: 2px solid #22d3ee;
+          border-radius: 50%;
+          cursor: pointer;
+        }
+        .graph-slider::-moz-range-thumb {
+          width: 14px;
+          height: 14px;
+          background: #fff;
+          border: 2px solid #22d3ee;
+          border-radius: 50%;
+          cursor: pointer;
+        }
+      `}</style>
     </div>
   );
 };

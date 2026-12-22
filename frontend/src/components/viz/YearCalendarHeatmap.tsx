@@ -61,11 +61,11 @@ const YearCalendarHeatmap: React.FC<YearCalendarHeatmapProps> = ({ data, onDayCl
   }, [data]);
   
   const getColor = (count: number) => {
-    if (count === 0) return 'bg-gray-900';
+    if (count === 0) return 'bg-white/5';
     const intensity = Math.min(count / maxCount, 1);
-    if (intensity < 0.25) return 'bg-cyan-900/40';
-    if (intensity < 0.5) return 'bg-cyan-700/60';
-    if (intensity < 0.75) return 'bg-cyan-500/80';
+    if (intensity < 0.25) return 'bg-cyan-400/20';
+    if (intensity < 0.5) return 'bg-cyan-400/40';
+    if (intensity < 0.75) return 'bg-cyan-400/70';
     return 'bg-cyan-400';
   };
   
@@ -82,10 +82,10 @@ const YearCalendarHeatmap: React.FC<YearCalendarHeatmapProps> = ({ data, onDayCl
                 onClick={() => day.message_count > 0 && onDayClick?.(day.date)}
                 className={`
                   w-3 h-3 rounded-sm ${getColor(day.message_count)}
-                  ${day.message_count > 0 ? 'cursor-pointer hover:ring-2 hover:ring-cyan-400' : ''}
+                  ${day.message_count > 0 ? 'cursor-pointer hover:ring-2 hover:ring-white/80' : ''}
                   transition-all
                 `}
-                title={`${day.date}: ${day.message_count} 条消息`}
+                title={`${day.date}：${day.message_count}条消息`}
               />
             ))}
           </div>
@@ -94,10 +94,10 @@ const YearCalendarHeatmap: React.FC<YearCalendarHeatmapProps> = ({ data, onDayCl
       <div className="flex gap-2 items-center mt-2 text-xs text-gray-500">
         <span>少</span>
         <div className="flex gap-1">
-          <div className="w-3 h-3 rounded-sm bg-gray-900" />
-          <div className="w-3 h-3 rounded-sm bg-cyan-900/40" />
-          <div className="w-3 h-3 rounded-sm bg-cyan-700/60" />
-          <div className="w-3 h-3 rounded-sm bg-cyan-500/80" />
+          <div className="w-3 h-3 rounded-sm bg-white/5" />
+          <div className="w-3 h-3 rounded-sm bg-cyan-400/20" />
+          <div className="w-3 h-3 rounded-sm bg-cyan-400/40" />
+          <div className="w-3 h-3 rounded-sm bg-cyan-400/70" />
           <div className="w-3 h-3 rounded-sm bg-cyan-400" />
         </div>
         <span>多</span>

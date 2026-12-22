@@ -9,7 +9,7 @@ export const Hl: React.FC<{ color: string; children: React.ReactNode }> = ({ col
 /** A figure with its caption underneath. */
 export const Fig: React.FC<{ value: React.ReactNode; caption: React.ReactNode; small?: boolean }> = ({ value, caption, small }) => (
   <div>
-    <div className={cn('font-mono font-semibold tabular-nums', small ? 'text-xl lg:text-2xl' : 'text-[22px] lg:text-[28px]')}>{value}</div>
+    <div className={cn('font-semibold tabular-nums', small ? 'text-xl lg:text-2xl' : 'text-[22px] lg:text-[28px]')}>{value}</div>
     <div className="mt-0.5 text-xs text-[#9A978F]">{caption}</div>
   </div>
 );
@@ -39,17 +39,17 @@ export const HourBars: React.FC<{ hours: number[]; peak: number | null; color: s
   const max = Math.max(...hours, 1);
   return (
     <div className={className}>
-      <div className="flex h-20 items-end gap-[2px] lg:h-28 lg:gap-[3px]" role="img" aria-label={`每小时发言分布，峰值在 ${peak ?? '-'} 点`}>
+      <div className="flex h-20 items-end gap-[2px] lg:h-28 lg:gap-[3px]" role="img" aria-label={`每小时发言分布，峰值在${peak ?? '-'}点`}>
         {hours.map((v, i) => (
           <div
             key={i}
             className="flex-1"
-            title={`${i} 点 · ${v} 条`}
+            title={`${i}点，${v}条`}
             style={{ height: `${Math.max(2, (v / max) * 100)}%`, background: i === peak ? color : '#4A4636' }}
           />
         ))}
       </div>
-      <div className="mt-1 flex justify-between font-mono text-xs text-[#9A978F]">
+      <div className="mt-1 flex justify-between text-xs text-[#9A978F]">
         <span>0时</span><span>6</span><span>12</span><span>18</span><span>23</span>
       </div>
     </div>
@@ -73,15 +73,15 @@ interface ChapterSectionProps {
  */
 export const ChapterSection = React.forwardRef<HTMLElement, ChapterSectionProps>(
   ({ id, number, title, color, illustration, statement, children }, ref) => {
-    const label = `${String(number).padStart(2, '0')} · ${title}`;
     return (
-      <section ref={ref} id={id} className="scroll-mt-24 border-t border-[#26262A] py-8 lg:scroll-mt-8 lg:py-11">
+      <section ref={ref} id={id} className="scroll-mt-40 border-t border-[#26262A] py-8 lg:scroll-mt-24 lg:py-11">
         <div className="flex items-start justify-between gap-7">
           <div className="min-w-0 flex-1">
             <div className="flex items-end justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="h-1 w-6 lg:w-7" style={{ background: color }} />
-                <span className="font-mono text-xs text-[#9A978F] lg:text-[13px]">{label}</span>
+              <div className="flex items-center gap-3 text-sm lg:text-[15px]">
+                <span className="font-black tabular-nums" style={{ color }}>{String(number).padStart(2, '0')}</span>
+                <span className="h-3.5 w-px bg-[#3A3A40]" />
+                <span className="tracking-widest text-[#9A978F]">{title}</span>
               </div>
               <Illustration src={illustration} color={color} className="aspect-square w-24 lg:hidden" />
             </div>

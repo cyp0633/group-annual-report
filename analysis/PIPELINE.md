@@ -118,6 +118,7 @@ uv run -m analysis.pipeline.build_frontend_data \
 - `search_index.json`: 搜索索引
 - `global_stats.json`: 全群活跃统计（按日/按月、小时热力图等）
 - `topic_metrics_extra.json`: 话题增强补充指标（跨度/复燃/Top参与者等）
+- `time_rhythm.json`: 时间分布（全群与个人的 7×24 热力图、群作息指标、作息奖项；凌晨 4 点换日）
 - `user_persona.json`: 用户画像补充指标（Top话题、活跃时段、金句等）
 - `topic_keywords.json`: 话题关键词/词频（仅大话题，需 jieba）
 - `user_messaging_style.json`: 用户聊天风格（平均字数、表情密度、回复速度等）

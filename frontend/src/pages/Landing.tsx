@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import TopicGalaxy from '../components/TopicGalaxy';
 import MediaStatsSection from '../components/viz/MediaStatsSection';
 import AwardsSection from '../components/viz/AwardsSection';
+import TimeRhythmSection from '../components/viz/TimeRhythmSection';
 import UserAvatar from '../components/ui/UserAvatar';
 import { useInView, useMotionValue, useSpring, motion } from 'framer-motion';
 
@@ -54,6 +55,8 @@ const Landing: React.FC = () => {
     loadMediaStats,
     hallOfFame: hallOfFameFromFile,
     loadHallOfFame,
+    timeRhythm,
+    loadTimeRhythm,
   } = useData();
 
   const [pihuawangMetric, setPihuawangMetric] = useState<'length' | 'messages'>('length');
@@ -69,6 +72,7 @@ const Landing: React.FC = () => {
     loadAchievements();
     loadMediaStats();
     loadHallOfFame();
+    loadTimeRhythm();
   }, []);
 
   // Compute Hall of Fame winners
@@ -77,7 +81,6 @@ const Landing: React.FC = () => {
       'withdrawNinja',
       'fastestResponder',
       'mostInfluential',
-      'nightOwlKing',
       'conversationArchitect',
       'networkHub',
       'emojiArtist',
@@ -137,10 +140,6 @@ const Landing: React.FC = () => {
 
     // Most Influential (PageRank)
     const mostInfluential = topTies(Object.values(socialCentrality), (s) => s.pagerank, 'desc');
-
-    // Night Owl King
-    const nightOwlCandidates = Object.values(userMessagingStyle).filter((s) => s.chronotype_label === 'Night Owl');
-    const nightOwlKing = topTies(nightOwlCandidates, (s) => s.chronotype_hour, 'desc');
 
     // Conversation Architect (most firestarter topics)
     const conversationArchitect = topTies(Object.values(userPersona), (p) => p.firestarter_topics_count, 'desc', (a, b) => a === b);
@@ -212,14 +211,6 @@ const Landing: React.FC = () => {
       mostInfluential: mostInfluential
         ? mostInfluential.winners.map((w) => fmtUser(w.user_id, w.pagerank.toFixed(2)))
         : null,
-      nightOwlKing: nightOwlKing
-        ? nightOwlKing.winners.map((w) =>
-          fmtUser(
-            w.user_id,
-            `${Math.floor(w.chronotype_hour)}:${String(Math.round((w.chronotype_hour % 1) * 60)).padStart(2, '0')}`,
-          ),
-        )
-        : null,
       conversationArchitect: conversationArchitect
         ? conversationArchitect.winners.map((w) => fmtUser(w.user_id, `${w.firestarter_topics_count}个话题`))
         : null,
@@ -230,10 +221,10 @@ const Landing: React.FC = () => {
         ? emojiArtist.winners.map((w) => fmtUser(w.user_id, `${w.emoji_count}个表情`))
         : null,
       inquisitor: inquisitor
-        ? inquisitor.winners.map((w) => fmtUser(w.user_id, `${w.question_rate.toFixed(1)}% 提问率`))
+        ? inquisitor.winners.map((w) => fmtUser(w.user_id, `${w.question_rate.toFixed(1)}%提问率`))
         : null,
       novelist: novelist
-        ? novelist.winners.map((w) => fmtUser(w.user_id, `平均 ${w.avg_message_length_words.toFixed(1)} 字`))
+        ? novelist.winners.map((w) => fmtUser(w.user_id, `平均${w.avg_message_length_words.toFixed(1)}字`))
         : null,
       attendanceKing: attendanceKing
         ? attendanceKing.winners
@@ -347,23 +338,23 @@ const Landing: React.FC = () => {
         </h1>
 
         <p className="text-xl md:text-2xl text-gray-400 mb-6 font-light drop-shadow-md">
-          穿越 <span className="font-mono text-cyan-300 font-bold"><AnimatedNumber value={meta?.total_messages || 0} /></span> 条消息的星河，<br />
-          重温 <span className="font-mono text-purple-300 font-bold"><AnimatedNumber value={meta?.total_topics || 0} /></span> 个难忘瞬间。
+          穿越<span className="font-mono text-cyan-300 font-bold"><AnimatedNumber value={meta?.total_messages || 0} /></span>条消息的星河，<br />
+          重温<span className="font-mono text-purple-300 font-bold"><AnimatedNumber value={meta?.total_topics || 0} /></span>个难忘瞬间。
         </p>
 
         {dateRange && (
           <div className="text-sm md:text-base text-gray-500 mb-10 font-mono">
-            统计周期 {dateRange}
+            统计周期{dateRange}
           </div>
         )}
 
         <div className="flex flex-col md:flex-row gap-4 justify-center items-center pointer-events-auto w-full"> {/* Re-enable pointer events for buttons */}
           <div className="flex flex-col gap-4 w-full max-w-sm sm:max-w-none sm:flex-row sm:w-auto justify-center items-stretch">
-            <Link to="/timeline" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full sm:w-auto">
-              话题时间线
-            </Link>
-            <Link to="/report" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm w-full sm:w-auto">
+            <Link to="/report" className="px-8 py-4 bg-white text-black rounded-full font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(255,255,255,0.3)] w-full sm:w-auto">
               我的报告
+            </Link>
+            <Link to="/timeline" className="px-8 py-4 border border-white/20 text-white rounded-full hover:bg-white/10 transition-colors backdrop-blur-sm w-full sm:w-auto">
+              话题时间线
             </Link>
             <Link
               to="/graph"
@@ -375,7 +366,7 @@ const Landing: React.FC = () => {
         </div>
 
         <div className="mt-8 text-xs text-gray-600 font-mono">
-          Cmd/Ctrl + K 随时搜索
+          Cmd/Ctrl + K随时搜索
         </div>
 
         {/* Year in Numbers Grid */}
@@ -459,13 +450,10 @@ const Landing: React.FC = () => {
                 <div className="text-xs text-gray-500 uppercase tracking-wider">夜猫子</div>
               </motion.div>
             </div>
-            <div className="text-center text-[10px] text-gray-500 mt-4">
-              注：已撤回的消息内容不可见且未被解析
-            </div>
           </div>
         )}
 
-        {/* Hall of Fame (抽象为组件) */}
+        {/* Hall of Fame（抽象为组件） */}
         {hallOfFame && <AwardsSection hallOfFame={hallOfFame} />}
 
         {/* Monthly "屁话王" */}
@@ -475,9 +463,10 @@ const Landing: React.FC = () => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 1.05 }}
-              className="text-3xl font-bold mb-4 text-transparent bg-clip-text bg-linear-to-r from-emerald-300 to-cyan-400"
+              className="text-3xl font-bold mb-4"
             >
-              🗓️ 每月「屁话王」
+              <span aria-hidden="true" className="mr-2">🗓️</span>
+              <span className="text-transparent bg-clip-text bg-linear-to-r from-emerald-300 to-cyan-400">每月「屁话王」</span>
             </motion.h2>
 
             <div className="flex items-center justify-center gap-2 mb-8">
@@ -526,8 +515,8 @@ const Landing: React.FC = () => {
                     <div className="text-base font-black text-white mb-1 truncate w-full px-1">{item.nickname}</div>
                     <div className="text-xs text-gray-400">
                       {pihuawangMetric === 'messages'
-                        ? `${item.value.toLocaleString()} 条`
-                        : `${item.value.toLocaleString()} 字`}
+                        ? `${item.value.toLocaleString()}条`
+                        : `${item.value.toLocaleString()}字`}
                     </div>
                   </motion.div>
                 ))}
@@ -535,6 +524,9 @@ const Landing: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* 时间分布：热力图、全群作息与作息奖项 */}
+        {timeRhythm && <TimeRhythmSection timeRhythm={timeRhythm} />}
 
         {/* 媒体统计区域 */}
         {mediaStats && <MediaStatsSection mediaStats={mediaStats} users={users} />}

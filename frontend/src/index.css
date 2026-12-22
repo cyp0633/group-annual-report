@@ -5,6 +5,8 @@
     font-family: 'Inter', 'Space Grotesk', system-ui, sans-serif;
     background-color: #000;
     color: #fff;
+    /* 中英文、中文与数字之间由浏览器自动留出间距，文案里不再手写空格 */
+    text-autospace: normal;
   }
   
   body {

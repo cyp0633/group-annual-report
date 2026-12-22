@@ -215,7 +215,8 @@ export interface MediaStats {
   };
   rankings: {
     voice_top3: Array<[number, number]>; // [user_id, count]
-    voice_chars_top3?: number[]; // user ids only: the character counts are not published
+    voice_chars_top3?: Array<[number, number]>; // [user_id, transcript length]
+    voice_duration_top3?: Array<[number, number]>; // [user_id, total seconds]
     image_top3: Array<[number, number]>;
     share_top3: Array<[number, number]>;
     file_top3: Array<[number, number]>;
@@ -280,3 +281,77 @@ export interface WordCloudItem {
 
 export type MonthlyWordCloudMap = Record<string, WordCloudItem[]>;
 export type YearlyUserWordCloudMap = Record<string, WordCloudItem[]>;
+
+// time_rhythm.json: when the group talks. Weekday index 0 = Monday.
+// A "day" runs from day_start_hour (04:00) to 03:59 the next morning.
+export interface TimeAwardEntry {
+  userId: number;
+  nickname: string;
+  value: string; // headline, already formatted
+  detail: string; // second line, already formatted
+  short: string; // a few characters, for runner-up rows
+}
+
+export type TimeAwardKey =
+  | 'nightOwl'
+  | 'earlyBird'
+  | 'weekendWarrior'
+  | 'weekdayWarrior'
+  | 'steady'
+  | 'slacker'
+  | 'clockwork'
+  | 'allDay';
+
+export interface TimeRhythmGroup {
+  total_messages: number;
+  heatmap: number[][]; // 7 x 24 message counts
+  weekday_days: number[]; // how many Mondays, Tuesdays, ... the period holds
+  weekday_avg: number[]; // messages per day, by weekday
+  hour_profile: { weekday: number[]; weekend: number[] }; // messages per day in each hour
+  peak_cell: { weekday: number; hour: number; count: number };
+  quietest_hour: { hour: number; per_day: number };
+  busiest_weekday: number;
+  quietest_weekday: number;
+  weekend_ratio: number | null; // per-day weekend / per-day weekday
+  night_share: number; // 00:00-04:59
+  morning_share: number; // 05:00-08:59
+  work_share: number; // Mon-Fri 09:00-17:59
+  weekend_share: number;
+  median_first: string; // "HH:MM", first message of a typical day
+  median_last: string;
+  wildest_night: { date: string; count: number } | null; // most messages after midnight
+  busy_nights: number;
+  silent_days: number;
+  focus: { start_hour: number; share: number };
+  center_minute: number | null; // mean time of day, minutes since day_start_hour
+}
+
+export interface TimeRhythmUser {
+  message_count: number;
+  active_days: number;
+  heatmap: number[][] | null; // null for users with very few messages
+  weekend_ratio: number | null;
+  night_share: number;
+  morning_share: number;
+  work_share: number;
+  median_first: string;
+  median_last: string;
+  late_nights: number;
+  early_mornings: number;
+  weekday_cv: number | null;
+  center: string | null; // mean time of day, "HH:MM"
+  center_minute: number | null; // minutes since day_start_hour
+  peak_hour: number;
+  focus: { start_hour: number; share: number };
+  effective_hours: number;
+  eligible: boolean; // enough messages and days to rank
+}
+
+export interface TimeRhythm {
+  day_start_hour: number;
+  weekday_names: string[];
+  eligibility: { min_messages: number; min_active_days: number };
+  group: TimeRhythmGroup | null;
+  users: Record<string, TimeRhythmUser>;
+  awards: Partial<Record<TimeAwardKey, TimeAwardEntry[]>>;
+}

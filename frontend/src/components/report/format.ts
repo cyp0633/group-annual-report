@@ -14,17 +14,17 @@ export type ChapterKey = keyof typeof CHAPTER_COLORS;
 export function hourLabel(h: number): string {
   const period = h < 6 ? '凌晨' : h < 9 ? '早上' : h < 12 ? '上午' : h < 13 ? '中午' : h < 18 ? '下午' : '晚上';
   const h12 = h > 12 ? h - 12 : h;
-  return `${period} ${h12} 点`;
+  return `${period} ${h12}点`;
 }
 
 export function formatLatency(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)} 秒`;
-  if (seconds < 3600) return `${(seconds / 60).toFixed(1)} 分钟`;
-  return `${(seconds / 3600).toFixed(1)} 小时`;
+  if (seconds < 60) return `${Math.round(seconds)}秒`;
+  if (seconds < 3600) return `${(seconds / 60).toFixed(1)}分钟`;
+  return `${(seconds / 3600).toFixed(1)}小时`;
 }
 
 export function formatMinutes(seconds: number): string {
-  return `${(seconds / 60).toFixed(1)} 分钟`;
+  return `${(seconds / 60).toFixed(1)}分钟`;
 }
 
 export const CHRONOTYPE_LABELS: Record<string, string> = {

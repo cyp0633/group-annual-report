@@ -24,15 +24,15 @@ const TimelineItem: React.FC<TimelineItemProps> = ({ topic, users, index, onClic
       <div 
         onClick={() => onClick && onClick(topic)}
         className={cn(
-        "group relative border rounded-2xl backdrop-blur-sm transition-colors duration-300 cursor-pointer",
+        "group relative border rounded-xl backdrop-blur-md transition-colors duration-300 cursor-pointer",
         compact 
           ? "bg-transparent border-transparent hover:bg-white/5 p-3" // Compact Mode
-          : "bg-white/5 border-white/10 p-6 hover:bg-white/10 hover:shadow-[0_0_30px_rgba(34,211,238,0.1)] hover:border-cyan-500/30", // Normal Mode
+          : "bg-white/5 border-white/10 p-4 md:p-6 hover:bg-white/10 hover:border-white/20", // Normal Mode
         "active:scale-[0.99] transition-transform"
       )}>
         {/* Connector Line Dot (Only for major items) */}
         {!compact && (
-           <div className="absolute -left-10.25 md:-left-10.25 top-8 w-4 h-4 rounded-full bg-slate-950 border-2 border-cyan-500 shadow-[0_0_10px_rgba(34,211,238,0.5)] z-10 group-hover:scale-125 transition-transform" />
+           <div className="absolute -left-10.25 md:-left-10.25 top-7 w-4 h-4 rounded-full bg-black border-2 border-cyan-400 z-10 group-hover:bg-cyan-400 transition-colors" />
         )}
         
         {/* Content */}
@@ -41,40 +41,40 @@ const TimelineItem: React.FC<TimelineItemProps> = ({ topic, users, index, onClic
             <div className="flex items-center gap-3 mb-2">
                <span className={cn(
                  "text-xs font-mono px-2 py-1 rounded",
-                 compact ? "text-gray-500 bg-transparent p-0" : "text-cyan-400 bg-cyan-950/30"
+                 compact ? "text-gray-500 bg-transparent p-0" : "text-cyan-300 bg-cyan-400/10"
                )}>
                  {new Date(topic.start_ts).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
                </span>
                {topic.category && !compact && (
-                 <span className="text-xs font-bold text-purple-400 border border-purple-500/30 px-2 py-1 rounded-full uppercase tracking-wider">
+                 <span className="text-xs text-purple-300 bg-purple-400/10 border border-purple-400/30 px-2 py-0.5 rounded-full">
                    {topic.category}
                  </span>
                )}
             </div>
             
             <h3 className={cn(
-              "font-bold text-white group-hover:text-cyan-200 transition-colors",
+              "font-bold text-white transition-colors",
               compact ? "text-base mb-1" : "text-xl md:text-2xl mb-3"
             )}>
               {topic.title}
             </h3>
             
             {!compact && (
-              <p className="text-gray-300 leading-relaxed text-sm md:text-base mb-4">
+              <p className="text-gray-400 leading-relaxed text-sm md:text-base mb-4">
                 {topic.summary}
               </p>
             )}
 
             {/* Stats Footer */}
-            <div className="flex items-center gap-4 text-xs text-gray-500 font-mono">
+            <div className="flex items-center gap-4 text-xs text-gray-500">
                <div className="flex items-center gap-1">
-                 <span className="text-gray-300">{topic.message_count}</span> msgs
+                 <span className="font-mono font-bold text-gray-300">{topic.message_count}</span> 条消息
                </div>
                {/* Hide extra stats in compact mode */}
                {!compact && (
                  <>
                    <div className="flex items-center gap-1">
-                     <span className="text-gray-300">{topic.participant_count}</span> users
+                     <span className="font-mono font-bold text-gray-300">{topic.participant_count}</span> 人参与
                    </div>
                    {/* Avatars preview */}
                    <div className="flex -space-x-2 ml-auto">
@@ -83,7 +83,7 @@ const TimelineItem: React.FC<TimelineItemProps> = ({ topic, users, index, onClic
                          key={uid}
                          userId={uid} 
                          nickname={users[uid]?.nickname || String(uid)} 
-                         className="w-6 h-6 text-[10px] border border-slate-900" 
+                         className="w-6 h-6 text-[10px] border border-black" 
                        />
                      ))}
                    </div>

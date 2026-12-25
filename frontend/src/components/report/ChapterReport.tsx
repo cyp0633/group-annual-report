@@ -1,10 +1,20 @@
-import { LogOut } from 'lucide-react';
+import { LogOut, Share } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import html2canvas from 'html2canvas-pro';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { PersonalReportData } from '../../hooks/usePersonalReport';
+import { ILLUSTRATION } from '../../hooks/useLogin';
+import { usePrivateImage } from '../../hooks/usePrivateImage';
 import UserAvatar from '../ui/UserAvatar';
 import SiteNav from '../ui/SiteNav';
 import { cn } from '../../utils/cn';
+import { scrollBehavior } from '../../utils/motion';
+import type { UserMap } from '../../types/data';
+import { useData } from '../../contexts/DataContext';
+import { PeopleText } from '../timeline/People';
+import { dateLabel, plainText } from '../timeline/topics';
+import { ScenesBody, StorylinesBody, Visits } from './TopicBodies';
+import ShareDialog from './ShareDialog';
+import VerdictText from './VerdictText';
 import { ChapterSection, Fig, Hl, HourBars, Illustration } from './parts';
 import WeekHourGrid, { type WeekHourTheme } from '../viz/rhythm/WeekHourGrid';
 import RhythmScatter, { type RhythmScatterTheme } from '../viz/rhythm/RhythmScatter';
@@ -14,16 +24,18 @@ import {
   CHAPTER_COLORS,
   CHRONOTYPE_LABELS,
   PLATFORM_LABELS,
+  VERDICT_KIND,
   formatLatency,
   formatMinutes,
   hourLabel,
+  messageText,
   yoy,
   type ChapterKey,
 } from './format';
 
 interface ChapterReportProps {
   report: PersonalReportData;
-  onSwitchUser: () => void;
+  onLogout: () => void;
 }
 
 interface Chapter {
@@ -35,6 +47,7 @@ interface Chapter {
 }
 
 const MUTED = '#9A978F';
+const COVER = 'cover';
 
 const REPORT_GRID: WeekHourTheme = {
   cell: level => (level === 0 ? '#1E1E22' : `rgba(242,193,78,${[0, 0.2, 0.38, 0.58, 0.8, 1][level]})`),
@@ -58,13 +71,75 @@ const REPORT_SCATTER: RhythmScatterTheme = {
 const vs = (p: number, more: string, top: string) => (p >= 100 ? top : `${more.replace('{p}', String(p))}`);
 const n = (v: number) => v.toLocaleString();
 
-const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onSwitchUser }) => {
-  const sectionRefs = useRef<(HTMLElement | null)[]>([]);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(-1);
-  const [saving, setSaving] = useState(false);
+/** The title page. `count`: the chapters that follow it. */
+const Cover: React.FC<{ r: PersonalReportData; users: UserMap; count: number }> = ({ r, users, count }) => (
+  <section className="flex flex-col gap-6 pt-6 pb-10 lg:flex-row lg:items-center lg:gap-8 lg:pt-2 lg:pb-11">
+    <Illustration src={r.illustrations.hero} color="#ECEAE4" className="aspect-4/3 w-full lg:order-2 lg:w-[46%]" />
+    <div className="min-w-0 flex-1">
+      <div className="text-xs text-[#9A978F] lg:text-[13px]">{r.year}年，{r.nickname}的一年</div>
+      <h1 className="mt-3 mb-3.5 text-[34px] leading-tight font-black lg:mt-3.5 lg:mb-4 lg:text-[52px]">
+        {r.verdict ? (
+          <>“{r.verdict.cover_title}”</>
+        ) : r.peakHour !== null ? (
+          <>
+            <Hl color={CHAPTER_COLORS.rhythm}>{hourLabel(r.peakHour)}</Hl>，<br />
+            {r.nickname}上线了。
+          </>
+        ) : (
+          <>{r.nickname}的{r.year}</>
+        )}
+      </h1>
+      <p className="text-[15px] leading-relaxed text-[#C9C6BE] lg:text-base">
+        {r.verdict ? (
+          <PeopleText text={r.verdict.cover_intro} users={users} faces={false} />
+        ) : (
+          <>这一年你在群里说了{n(r.messages)}句话。{count > 0 && <>往下翻，是这一年的{count}个章节。</>}</>
+        )}
+      </p>
+    </div>
+  </section>
+);
 
-  const chapters = buildChapters(r, cardRef);
+const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onLogout }) => {
+  const sectionRefs = useRef<(HTMLElement | null)[]>([]);
+  const [active, setActive] = useState(-1);
+  const { users } = useData();
+
+  const picture = usePrivateImage(r.illustrated ? ILLUSTRATION : null);
+  const chapters = buildChapters(r, users, picture);
+
+  // An entry in the browser's history, so that the back gesture of a phone closes the dialog
+  const navigate = useNavigate();
+  const sharing = useLocation().state?.share === true;
+  const share = () => navigate('.', { state: { share: true } });
+
+  /** The chosen sections for the long picture, numbered anew. */
+  const renderShare = (keys: string[]) => {
+    const chosen = buildChapters(r, users, picture, true).filter(c => keys.includes(c.key));
+    return (
+      <div className="px-5 pb-4">
+        {keys.includes(COVER) ? <Cover r={r} users={users} count={chosen.length} /> : (
+          <div className="flex items-center gap-2.5 py-5">
+            <UserAvatar userId={r.uid} nickname={r.nickname} size={40} avatarDataUrl={r.avatar} className="h-7 w-7 shrink-0 text-xs" />
+            <span className="text-sm font-bold">{r.year}年，{r.nickname}的一年</span>
+          </div>
+        )}
+        {chosen.map((c, i) => (
+          <ChapterSection
+            key={c.key}
+            number={i + 1}
+            title={c.title}
+            color={CHAPTER_COLORS[c.key]}
+            illustration={r.illustrations.chapters?.[c.key]}
+            statement={c.statement}
+          >
+            {c.body}
+            {c.note && <p className="mt-5 text-xs text-[#9A978F]">{c.note}</p>}
+          </ChapterSection>
+        ))}
+      </div>
+    );
+  };
 
   // Scroll spy: the chapter crossing 40% of the viewport is the current one.
   useEffect(() => {
@@ -100,24 +175,7 @@ const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onSwitchUser }
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const goTo = (i: number) => sectionRefs.current[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-  const saveCard = async () => {
-    if (!cardRef.current || saving) return;
-    setSaving(true);
-    try {
-      const canvas = await html2canvas(cardRef.current, { backgroundColor: '#0F0F11', scale: 2, useCORS: true });
-      const link = document.createElement('a');
-      link.download = `${r.year}-annual-report-${r.nickname}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-    } catch (err) {
-      console.error('Failed to save image:', err);
-      alert('保存图片失败，请尝试手动截图');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const goTo = (i: number) => sectionRefs.current[i]?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
 
   const current = active >= 0 ? chapters[active] : null;
 
@@ -136,12 +194,17 @@ const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onSwitchUser }
         <div className="border-b border-[#26262A] bg-[#0F0F11] px-5 pt-2.5 pb-3 lg:hidden">
         <div className="flex h-9 items-center justify-between">
           <span className="flex min-w-0 items-center gap-2">
-            <UserAvatar userId={r.uid} nickname={r.nickname} size={40} avatarDataUrl={r.user.avatar_data_url} className="h-7 w-7 shrink-0 text-xs" />
+            <UserAvatar userId={r.uid} nickname={r.nickname} size={40} avatarDataUrl={r.avatar} className="h-7 w-7 shrink-0 text-xs" />
             <span className="truncate text-sm font-bold">{r.nickname}</span>
           </span>
-          <button onClick={onSwitchUser} className="flex items-center gap-1 py-2 pl-3 text-[13px] text-[#9A978F]">
-            <LogOut size={14} aria-hidden="true" />退出
-          </button>
+          <span className="flex shrink-0 items-center">
+            <button onClick={share} className="flex items-center gap-1 px-3 py-2 text-[13px] text-[#ECEAE4]">
+              <Share size={14} aria-hidden="true" />分享
+            </button>
+            <button onClick={onLogout} className="flex items-center gap-1 py-2 pl-3 text-[13px] text-[#9A978F]">
+              <LogOut size={14} aria-hidden="true" />退出
+            </button>
+          </span>
         </div>
         <div className="mt-1.5 flex gap-1">
           {chapters.map((c, i) => (
@@ -165,11 +228,11 @@ const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onSwitchUser }
         {/* Desktop: table of contents */}
         <aside className="sticky top-[92px] hidden w-[240px] shrink-0 self-start lg:block">
           <div className="mb-1.5 flex items-center gap-3">
-            <UserAvatar userId={r.uid} nickname={r.nickname} size={100} avatarDataUrl={r.user.avatar_data_url} className="h-12 w-12 text-xl" />
+            <UserAvatar userId={r.uid} nickname={r.nickname} size={100} avatarDataUrl={r.avatar} className="h-12 w-12 text-xl" />
             <div className="min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-xl font-black">{r.nickname}</span>
-                <button onClick={onSwitchUser} className="flex shrink-0 items-center gap-1 text-xs text-[#9A978F] hover:text-[#ECEAE4]">
+                <button onClick={onLogout} className="flex shrink-0 items-center gap-1 text-xs text-[#9A978F] hover:text-[#ECEAE4]">
                   <LogOut size={13} aria-hidden="true" />退出
                 </button>
               </div>
@@ -191,33 +254,14 @@ const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onSwitchUser }
             ))}
           </nav>
           <div className="mt-6 flex flex-col gap-2">
-            <button onClick={saveCard} className="h-10 rounded-lg border border-[#3A3A40] text-sm hover:bg-[#1A1A1E]">
-              {saving ? '保存中…' : '保存总结卡片'}
+            <button onClick={share} className="flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#ECEAE4] text-sm font-bold text-[#0F0F11] hover:bg-white">
+              <Share size={15} aria-hidden="true" />分享长图
             </button>
           </div>
         </aside>
 
         <main className="min-w-0 flex-1">
-          {/* Title page */}
-          <section className="flex flex-col gap-6 pt-6 pb-10 lg:flex-row lg:items-center lg:gap-8 lg:pt-2 lg:pb-11">
-            <Illustration src={r.illustrations.hero} color="#ECEAE4" className="aspect-4/3 w-full lg:order-2 lg:w-[46%]" />
-            <div className="min-w-0 flex-1">
-              <div className="text-xs text-[#9A978F] lg:text-[13px]">{r.year}年，{r.nickname}的一年</div>
-              <h1 className="mt-3 mb-3.5 text-[34px] leading-tight font-black lg:mt-3.5 lg:mb-4 lg:text-[52px]">
-                {r.peakHour !== null ? (
-                  <>
-                    <Hl color={CHAPTER_COLORS.rhythm}>{hourLabel(r.peakHour)}</Hl>，<br />
-                    {r.nickname}上线了。
-                  </>
-                ) : (
-                  <>{r.nickname}的{r.year}</>
-                )}
-              </h1>
-              <p className="text-[15px] leading-relaxed text-[#C9C6BE] lg:text-base">
-                这一年你在群里说了{n(r.user.message_count)}句话。往下翻，是这一年的{chapters.length}个章节。
-              </p>
-            </div>
-          </section>
+          <Cover r={r} users={users} count={chapters.length} />
 
           {chapters.map((c, i) => (
             <ChapterSection
@@ -236,17 +280,30 @@ const ChapterReport: React.FC<ChapterReportProps> = ({ report: r, onSwitchUser }
           ))}
 
           <div className="flex gap-3 lg:hidden">
-            <button onClick={saveCard} className="h-12 flex-1 rounded-lg bg-[#ECEAE4] font-bold text-[#0F0F11]">
-              {saving ? '保存中…' : '保存总结卡片'}
+            <button onClick={share} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#ECEAE4] font-bold text-[#0F0F11]">
+              <Share size={16} aria-hidden="true" />分享长图
             </button>
           </div>
         </main>
       </div>
+
+      <ShareDialog
+        open={sharing}
+        onClose={() => navigate(-1)}
+        sections={[
+          { key: COVER, title: '扉页', color: '#ECEAE4' },
+          ...chapters.map(c => ({ key: c.key, title: c.title, color: CHAPTER_COLORS[c.key] })),
+        ]}
+        render={renderShare}
+        ready={!r.illustrated || !!picture}
+        fileName={`${r.year}-annual-report-${r.nickname}-long.png`}
+      />
     </div>
   );
 };
 
-function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivElement | null>): Chapter[] {
+/** `still`: for a picture of the page. */
+function buildChapters(r: PersonalReportData, users: UserMap, picture: string | null, still = false): Chapter[] {
   const chapters: Chapter[] = [];
 
   // 01 attendance
@@ -257,7 +314,7 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
       title: '在场证明',
       statement: (
         <>
-          这一年你说了<Hl color={c}>{n(r.user.message_count)}</Hl>句话，排全群第<Hl color={c}>{r.rank}</Hl>。
+          这一年你说了<Hl color={c}>{n(r.messages)}</Hl>句话，排全群第<Hl color={c}>{r.rank}</Hl>。
           {r.activeDays !== null && (
             <>
               <Hl color={c}>{r.activeDays}</Hl>天里都有你
@@ -267,9 +324,10 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
         </>
       ),
       body: (
-        <div className="grid grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-5 sm:gap-7 lg:w-fit">
+        <div className="grid grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-6 sm:gap-7 lg:w-fit">
           {r.beatsByMessages > 0 && <Fig value={`${r.beatsByMessages}%`} caption="超过的群友" />}
           <Fig value={n(r.repliesReceived)} caption="被回复" />
+          <Fig value={n(r.reactions?.received ?? 0)} caption="收到表情回应" />
           <Fig value={r.featured} caption="精华" />
           <Fig value={r.repeats} caption="复读" />
           <Fig value={r.withdrawn} caption="撤回" />
@@ -302,7 +360,7 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
       clauses.push(<>夜间发言占<Hl color={c}>{Math.round(r.nightRatio * 100)}%</Hl>，比<Hl color={c}>{r.nightBeats}%</Hl>的群友更晚</>);
     }
     if (r.latencySeconds !== null && r.latencyBeats !== null) {
-      clauses.push(<>回话的中位数是<Hl color={c}>{formatLatency(r.latencySeconds)}</Hl>，比{r.latencyBeats}%的人快</>);
+      clauses.push(<>回话的中位数是<Hl color={c}>{formatLatency(r.latencySeconds)}</Hl>，{vs(r.latencyBeats, '比{p}%的人快', '全群最快')}</>);
     }
     chapters.push({
       key: 'rhythm',
@@ -360,7 +418,7 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
               {rh.me && rh.groupCenter != null && rh.points.length > 0 && (
                 <div className="lg:flex-[1.2]">
                   <div className="mb-3 text-xs text-[#9A978F]">你在群友作息坐标里的位置</div>
-                  <RhythmScatter points={rh.points} groupCenter={rh.groupCenter} dayStart={rh.dayStart} theme={REPORT_SCATTER} me={{ ...rh.me, uid: r.uid, nickname: r.nickname, avatar: r.user.avatar_data_url }} />
+                  <RhythmScatter points={rh.points} groupCenter={rh.groupCenter} dayStart={rh.dayStart} theme={REPORT_SCATTER} me={{ ...rh.me, uid: r.uid, nickname: r.nickname, avatar: r.avatar }} />
                 </div>
               )}
             </div>
@@ -385,70 +443,36 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
     });
   }
 
-  // 03 topics
-  if (r.topicCount > 0 || r.topics.length) {
-    const c = CHAPTER_COLORS.topics;
-    const maxWord = Math.max(...r.words.map(w => w.count), 1);
+  // 03 storylines
+  const t = r.topics;
+  if (t?.storylines.length) {
+    const c = CHAPTER_COLORS.storylines;
     chapters.push({
-      key: 'topics',
-      title: '名场面',
-      statement: (
-        <>
-          参与了<Hl color={c}>{r.topicCount}</Hl>个话题
-          {r.firestarter ? <>，亲手发起<Hl color={c}>{r.firestarter}</Hl>个</> : null}
-          {r.revived ? <>，还让<Hl color={c}>{r.revived}</Hl>个冷掉的话题重新热起来</> : null}。
-        </>
-      ),
-      body: (
-        <div className="flex flex-col gap-8 lg:flex-row lg:gap-10">
-          {r.topics.length > 0 && (
-            <div className="min-w-0 lg:flex-[1.3]">
-              <ol>
-                {r.topics.map((t, i) => (
-                  <li key={t.topicId} className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-baseline gap-3 border-b border-[#26262A] py-2.5">
-                    <span className="text-xs text-[#9A978F]">{String(i + 1).padStart(2, '0')}</span>
-                    <span className="truncate text-[15px] lg:text-base" title={t.title}>{t.title}</span>
-                    <span className="text-xs text-[#9A978F]">
-                      {t.month ? `${t.month}月，` : ''}{t.mine !== null ? `你${t.mine} / ${t.total}` : `${t.total}条`}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              {r.loyalty && (
-                <p className="mt-3 text-xs text-[#9A978F]">
-                  {r.loyalty.label}，{Math.round(r.loyalty.dominantRatio * 100)}%的发言落在最投入的那个话题
-                </p>
-              )}
-            </div>
-          )}
-          {r.words.length > 0 && (
-            <div className="lg:flex-1">
-              <p className="leading-normal">
-                {r.words.map((w, i) => (
-                  <span
-                    key={w.term}
-                    title={`${w.count}次`}
-                    className="mr-2 inline-block"
-                    style={{
-                      fontSize: `${14 + Math.round(20 * Math.sqrt(w.count / maxWord))}px`,
-                      fontWeight: i < 3 ? 800 : 500,
-                      color: i < 3 ? '#ECEAE4' : i < 6 ? c : MUTED,
-                    }}
-                  >
-                    {w.term}
-                  </span>
-                ))}
-              </p>
-              <div className="mt-2 text-xs text-[#9A978F]">年度高频词</div>
-            </div>
-          )}
-        </div>
-      ),
+      key: 'storylines',
+      title: '主线',
+      statement: <>你的年度主线：<Hl color={c}>{plainText(t.storylines[0].title, users).replace(/^你的?/, '')}</Hl>。</>,
+      body: <StorylinesBody topics={t} users={users} color={c} />,
     });
   }
 
-  // 04 people
-  if (r.friends.length || r.quotes.length || r.connections?.count) {
+  // 04 scenes
+  if (t?.count || r.words.length) {
+    const c = CHAPTER_COLORS.topics;
+    const parts: React.ReactNode[] = [];
+    if (t && t.scenes.attended > 0) parts.push(<>群里最热闹的{t.scenes.total}次，你在场<Hl color={c}>{t.scenes.attended}</Hl>次</>);
+    if (t && t.started > 0) parts.push(<>这一年由你起头的话题有<Hl color={c}>{n(t.started)}</Hl>个</>);
+    chapters.push({
+      key: 'topics',
+      title: '名场面',
+      statement: parts.length
+        ? <>{parts.map((part, i) => <React.Fragment key={i}>{i > 0 && '；'}{part}</React.Fragment>)}。</>
+        : <>你常挂在嘴边的话。</>,
+      body: <ScenesBody topics={t} words={r.words} uid={r.uid} users={users} still={still} />,
+    });
+  }
+
+  // 05 people
+  if (r.friends.length || r.quotes.length || r.reactions || r.connections?.count || t?.visits.length) {
     const c = CHAPTER_COLORS.people;
     const best = r.friends[0];
     const maxShared = best?.shared || 1;
@@ -457,7 +481,7 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
       title: '同框',
       statement: best ? (
         <>
-          和你同框最多的是<Hl color={c}>{best.nickname}</Hl>：<Hl color={c}>{best.shared}</Hl>个话题里都有你们俩，重合度{Math.round(best.overlap * 100)}%。
+          和你同框最多的是<Hl color={c}>{best.nickname}</Hl>：<Hl color={c}>{n(best.shared)}</Hl>个话题里都有你们俩，重合度{Math.round(best.overlap * 100)}%。
         </>
       ) : (
         <>这一年你更习惯独来独往{r.quotes.length ? '，但说过的话有人记得' : ''}。</>
@@ -473,19 +497,21 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
                   <div className="h-1.5 flex-1 bg-[#1E1E22]">
                     <div className="h-1.5" style={{ width: `${(f.shared / maxShared) * 100}%`, background: c }} />
                   </div>
-                  <span className="w-7 text-right text-xs text-[#9A978F]">{f.shared}</span>
+                  <span className="w-9 text-right text-xs text-[#9A978F]">{n(f.shared)}</span>
                 </div>
               ))}
               {r.connections && r.connections.count > 0 && (
                 <p className="mt-2 text-sm text-[#C9C6BE]">
-                  这一年你和<span className="font-semibold" style={{ color: c }}>{r.connections.count}</span>位群友有过直接互动
-                  {r.connections.beats > 0 && <span className="text-[#9A978F]">，多于{r.connections.beats}%的人</span>}。
+                  这一年你和群友直接互动了<span className="font-semibold" style={{ color: c }}>{n(r.connections.count)}</span>次
+                  {r.connections.beats > 0 && <span className="text-[#9A978F]">，{vs(r.connections.beats, '多于{p}%的人', '全群最多')}</span>}。
                 </p>
               )}
             </div>
           )}
-          {r.quotes.length > 0 && (
-            <div className="lg:flex-[1.3]">
+          {(r.quotes.length > 0 || r.reactions || !!t?.visits.length) && (
+            <div className="flex min-w-0 flex-col gap-8 lg:flex-[1.3]">
+              {t && t.visits.length > 0 && <Visits visits={t.visits} users={users} />}
+              {r.quotes.length > 0 && <div>
               <div className="mb-2.5 text-xs text-[#9A978F]">你被引用最多的话</div>
               <blockquote className="text-lg leading-normal font-bold lg:text-[22px]">
                 “{r.quotes[0].text}”<span className="text-[13px] font-normal" style={{ color: c }}> ×{r.quotes[0].refs}</span>
@@ -495,6 +521,19 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
                   “{q.text}” <span className="text-xs text-[#9A978F]">×{q.refs}</span>
                 </div>
               ))}
+              </div>}
+              {r.reactions && <div>
+                <div className="mb-2.5 text-xs text-[#9A978F]">收到表情回应最多的话</div>
+                {r.reactions.top_messages.map((m, i) => (
+                  <div key={m.timestamp + i} className={i === 0 ? 'text-lg leading-normal font-bold lg:text-[22px]' : 'mt-2 text-[15px] leading-normal text-[#C9C6BE]'}>
+                    “{messageText(m.text, users)}” <span className={i === 0 ? 'text-[13px] font-normal' : 'text-xs text-[#9A978F]'} style={i === 0 ? { color: c } : undefined}>×{m.count}，{dateLabel(m.timestamp)}</span>
+                  </div>
+                ))}
+                <p className="mt-3 text-sm text-[#C9C6BE]">
+                  这一年你有<span className="font-semibold" style={{ color: c }}>{n(r.reactions.message_count)}</span>条消息被贴了表情，一共<span className="font-semibold" style={{ color: c }}>{n(r.reactions.received)}</span>个
+                  {r.reactions.beats > 0 && <span className="text-[#9A978F]">，{vs(r.reactions.beats, '多于{p}%的群友', '全群最多')}</span>}。
+                </p>
+              </div>}
             </div>
           )}
         </div>
@@ -502,7 +541,7 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
     });
   }
 
-  // 05 media
+  // 06 media
   const m = r.media;
   const prev = m?.voice.previous;
   if (m && (m.voice.count || m.image.count || m.share.count || m.file.count || prev?.count)) {
@@ -589,33 +628,28 @@ function buildChapters(r: PersonalReportData, cardRef: React.RefObject<HTMLDivEl
     });
   }
 
-  // 06 summary
+  // 07 summary
   {
-    const s = r.summary;
+    const v = r.verdict;
     chapters.push({
       key: 'summary',
       title: '判词',
-      statement: s?.one_liner ? <>{s.one_liner}</> : <>这一年，有点意思。</>,
+      statement: v ? <>你的判词是<Hl color={CHAPTER_COLORS.summary}>{VERDICT_KIND[v.style]}</Hl>。</> : <>这一年，有点意思。</>,
       body: (
         <div className="flex flex-col gap-7 lg:flex-row lg:gap-8">
-          <div ref={cardRef} className="rounded bg-[#ECEAE4] p-5 text-[#0F0F11] lg:flex-[3] lg:px-7.5 lg:py-7">
-            {r.illustrations.hero && (
-              <img src={r.illustrations.hero} alt="" aria-hidden="true" className="mb-4 aspect-[3/1] w-full object-cover" />
-            )}
+          <div className="rounded bg-[#ECEAE4] p-5 text-[#0F0F11] lg:flex-[3] lg:px-7.5 lg:py-7">
+            {picture && <img src={picture} alt="" aria-hidden="true" className="mb-4 aspect-4/3 w-full object-cover" />}
             <div className="text-xs text-[#55534D]">
-              {r.nickname}，{r.year}，{n(r.user.message_count)}条，{r.topicCount}个话题
+              {r.nickname}，{r.year}，{n(r.messages)}条{t ? `，${n(t.count)}个话题` : ''}
             </div>
-            {s ? (
+            {v ? (
               <>
-                <p className="mt-3 mb-3.5 text-[15px] leading-loose whitespace-pre-wrap">{s.summary_markdown}</p>
-                {s.keywords?.length > 0 && (
-                  <div className="text-xs text-[#55534D]">{s.keywords.map(k => `#${k}`).join(' ')}</div>
-                )}
+                <div className="mt-3 text-[15px] leading-relaxed"><VerdictText verdict={v} uid={r.uid} users={users} year={r.year} /></div>
+                <div className="mt-4 border-t border-[#C9C5BB] pt-3 text-[11px] text-[#55534D]">以上文字由大模型生成，不代表任何人类观点，仅供娱乐</div>
               </>
             ) : (
-              <p className="mt-3 text-[15px] text-[#55534D]">年度总结生成中，稍后再来看看。</p>
+              <p className="mt-3 text-[15px] text-[#55534D]">这份报告没有写判词。</p>
             )}
-            <div className="mt-4 border-t border-[#C9C5BB] pt-3 text-[11px] text-[#55534D]">以上文字由大模型生成，不代表任何人类观点，仅供娱乐</div>
           </div>
           {r.badges && (
             <div className="lg:flex-[2]">

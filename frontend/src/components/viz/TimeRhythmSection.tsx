@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import type { TimeAwardEntry, TimeAwardKey, TimeRhythm } from '../../types/data';
 import UserAvatar from '../ui/UserAvatar';
+import Glass from './Glass';
 import WeekHourGrid, { type WeekHourTheme } from './rhythm/WeekHourGrid';
 import RhythmScatter, { type RhythmScatterTheme } from './rhythm/RhythmScatter';
-import { TIME_AWARDS, hourText, pct, rhythmPoints } from './rhythm/rhythm';
+import { TIME_AWARDS, hourText, pct } from './rhythm/rhythm';
+import { reveal } from './reveal';
 
 interface TimeRhythmSectionProps {
   timeRhythm: TimeRhythm;
@@ -12,12 +14,6 @@ interface TimeRhythmSectionProps {
 
 const WEEKDAY_LINE = '#0aaec8';
 const WEEKEND_LINE = '#ec4899';
-
-const reveal = {
-  initial: { opacity: 0, y: 20 },
-  whileInView: { opacity: 1, y: 0 },
-  viewport: { once: true, margin: '-80px' },
-};
 
 // ---------------------------------------------------------------- heatmap
 
@@ -33,7 +29,8 @@ const LANDING_GRID: WeekHourTheme = {
 const RhythmHeatmap: React.FC<{ timeRhythm: TimeRhythm }> = ({ timeRhythm }) => {
   const group = timeRhythm.group!;
   return (
-    <motion.div {...reveal} className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 md:p-6 text-left">
+    <motion.div {...reveal} className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 md:p-6 text-left">
+      <Glass />
       <div className="mb-4 text-lg font-bold text-white">一周 × 24小时</div>
       <WeekHourGrid grid={group.heatmap} weekdayNames={timeRhythm.weekday_names} weekdayDays={group.weekday_days} theme={LANDING_GRID} />
     </motion.div>
@@ -76,8 +73,9 @@ const GroupTraits: React.FC<{ timeRhythm: TimeRhythm }> = ({ timeRhythm }) => {
           key={c.label}
           {...reveal}
           transition={{ delay: i * 0.04 }}
-          className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center"
+          className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center"
         >
+          <Glass />
           <div className="text-2xl mb-1">{c.icon}</div>
           <div className="text-xl md:text-2xl font-bold text-white font-mono whitespace-nowrap">{c.value}</div>
           <div className="text-xs text-gray-400 mt-1">{c.label}</div>
@@ -107,7 +105,8 @@ const DayProfileChart: React.FC<{ timeRhythm: TimeRhythm }> = ({ timeRhythm }) =
   ];
 
   return (
-    <motion.div {...reveal} className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 md:p-5 text-left">
+    <motion.div {...reveal} className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 md:p-5 text-left">
+      <Glass />
       <div className="text-lg font-bold text-white mb-2">工作日vs周末的一天</div>
       <div className="flex gap-4 text-xs text-gray-300 mb-1">
         {series.map((s) => (
@@ -182,11 +181,12 @@ const LANDING_SCATTER: RhythmScatterTheme = {
 };
 
 const ChronoScatter: React.FC<{ timeRhythm: TimeRhythm }> = ({ timeRhythm }) => {
-  const points = useMemo(() => rhythmPoints(timeRhythm), [timeRhythm]);
+  const { points } = timeRhythm;
   const center = timeRhythm.group?.center_minute;
   if (points.length < 2 || center == null) return null;
   return (
-    <motion.div {...reveal} className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 md:p-5 text-left">
+    <motion.div {...reveal} className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 md:p-5 text-left">
+      <Glass />
       <div className="text-lg font-bold text-white mb-3">群友作息坐标</div>
       <RhythmScatter points={points} groupCenter={center} dayStart={timeRhythm.day_start_hour} theme={LANDING_SCATTER} />
     </motion.div>
@@ -219,8 +219,9 @@ const TimeAwards: React.FC<{ awards: TimeRhythm['awards'] }> = ({ awards }) => {
             key={cfg.key}
             {...reveal}
             transition={{ delay: i * 0.05 }}
-            className={`bg-linear-to-br ${cfg.containerClass} backdrop-blur-md border rounded-xl p-5 text-center flex flex-col`}
+            className={`relative isolate bg-linear-to-br ${cfg.containerClass} bg-black border rounded-xl p-5 text-center flex flex-col`}
           >
+            <Glass />
             <div className="text-3xl mb-1">{cfg.icon}</div>
             <div className={`text-lg font-bold mb-3 ${cfg.titleClass}`}>{cfg.title}</div>
             <div className="flex flex-col items-center">

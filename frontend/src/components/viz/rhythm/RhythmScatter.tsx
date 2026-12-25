@@ -1,6 +1,7 @@
 import React from 'react';
 import UserAvatar from '../../ui/UserAvatar';
-import { QUADRANTS, quadrantOf, type RhythmPoint } from './rhythm';
+import type { RhythmPoint } from '../../../types/data';
+import { QUADRANTS, quadrantOf } from './rhythm';
 
 export interface RhythmScatterTheme {
   dot: string; // fill of the anonymous dots

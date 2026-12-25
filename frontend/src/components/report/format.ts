@@ -1,8 +1,12 @@
 // Wording helpers for the chapter report.
 
+import type { UserMap, Verdict } from '../../types/data';
+import { nameOf } from '../timeline/topics';
+
 export const CHAPTER_COLORS = {
   attendance: '#E4572E',
   rhythm: '#F2C14E',
+  storylines: '#4FB3BF',
   topics: '#5DB37E',
   people: '#6C9BF2',
   media: '#C58AE0',
@@ -62,3 +66,21 @@ export function yoy(now: number, before: number): string | null {
   const pct = Math.round(((now - before) / before) * 100);
   return `${pct >= 0 ? '+' : ''}${pct}%`;
 }
+
+/** A chat message for reading: mentions become names, "<表情: 捂脸>" and "<图片>" become "[捂脸]" and "[图片]". */
+export function messageText(text: string, users: UserMap): string {
+  return text
+    .replace(/<AT (\d+)>/g, (_, uid) => `@${nameOf(users, uid)} `)
+    .replace(/<表情: ([^<>]+)>/g, '[$1]')
+    .replace(/<([^<>]+)>/g, '[$1]')
+    .trim();
+}
+
+/** How the last chapter announces each style. */
+export const VERDICT_KIND: Record<Verdict['style'], string> = {
+  原话集: '一组原话',
+  词条: '一个词条',
+  列传: '一篇列传',
+  判词诗: '一首打油诗',
+  年终鉴定: '一份年终鉴定',
+};

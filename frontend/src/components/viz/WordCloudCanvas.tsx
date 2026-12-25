@@ -6,6 +6,8 @@ import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 const FONT_FAMILY =
   'system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
+const padding = 6; // around each word, in virtual pixels
+
 type PlacedWord = {
   term: string;
   count: number;
@@ -36,6 +38,13 @@ function makeRng(seed: number) {
   };
 }
 
+/** Width of a text at 100px. Extensions may forbid the canvas; then a guess has to do. */
+function makeMeasure(): (text: string) => number {
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (ctx) ctx.font = `100px ${FONT_FAMILY}`;
+  return text => ctx?.measureText(text).width || [...text].reduce((sum, c) => sum + (c.charCodeAt(0) < 0x2e80 ? 60 : 100), 0);
+}
+
 function rectsOverlap(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
@@ -43,17 +52,20 @@ function rectsOverlap(a: { x: number; y: number; w: number; h: number }, b: { x:
 export default function WordCloudCanvas({
   items,
   seed,
-  height = 360,
   maxWords = 800,
+  still = false,
 }: {
   items: WordCloudItem[];
   seed: string;
-  height?: number;
   maxWords?: number;
+  still?: boolean; // for a picture: drawn at once, without zooming
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [width, setWidth] = useState(0);
+  const [near, setNear] = useState(still);
+  const [zoomed, setZoomed] = useState(false);
+  const height = width < 640 ? 260 : 340;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -63,8 +75,16 @@ export default function WordCloudCanvas({
     });
     ro.observe(el);
     setWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
+    if (still) return () => ro.disconnect();
+    // A page may hold twelve clouds of 800 words: draw only those close to the screen.
+    // Several notices may arrive at once; the last one is current.
+    const io = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: '600px 0px' });
+    io.observe(el);
+    return () => {
+      ro.disconnect();
+      io.disconnect();
+    };
+  }, [still]);
 
   // Use a larger virtual coordinate system for dense packing
   const virtualScale = 4; // Compute at 4x resolution
@@ -72,66 +92,63 @@ export default function WordCloudCanvas({
   const virtualHeight = height * virtualScale;
 
   const placed = useMemo(() => {
-    if (!items?.length || width <= 0 || height <= 0) return [];
+    if (!near || !items?.length || width <= 0) return [];
 
     const prng = makeRng(hashStringToUint32(seed));
     const palette = ['#22d3ee', '#60a5fa', '#a78bfa', '#34d399', '#f472b6', '#fbbf24'];
 
-    const sorted = [...items]
-      .filter(w => w.term && w.count > 0)
-      .sort((a, b) => b.count - a.count)
+    const sorted = items
+      .map(w => ({ ...w, weight: w.weight ?? w.count }))
+      .filter(w => w.term && w.weight > 0)
+      .sort((a, b) => b.weight - a.weight)
       .slice(0, maxWords);
 
-    const maxCount = sorted[0]?.count ?? 1;
+    const maxWeight = sorted[0]?.weight ?? 1;
 
-    // Adjusted font sizes for the larger virtual canvas
-    // Effectively minFont=8, maxFont=48 on the visible canvas
-    const minFont = 16;
-    const maxFont = 96;
-    const padding = 4; // Virtual padding
+    const measure = makeMeasure();
 
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return [];
+    // Size the words so that together they fill the box, whether there are 80 of them or 800.
+    const sizeOf = (weight: number) => 0.2 + 0.8 * Math.sqrt(weight / maxWeight);
+    const area = sorted.reduce((sum, w) => sum + measure(w.term) * 100 * sizeOf(w.weight) ** 2, 0);
+    const maxFont = Math.min(virtualHeight / 4, 100 * Math.sqrt((virtualWidth * virtualHeight * 0.62) / area));
 
     const placedWords: PlacedWord[] = [];
+    // Words by the 128px squares they touch, so that each is compared with its neighbours only
+    const cells = new Map<number, PlacedWord[]>();
+    const cellsOf = (r: { x: number; y: number; w: number; h: number }) => {
+      const list: number[] = [];
+      for (let cy = r.y >> 7; cy <= (r.y + r.h) >> 7; cy++) {
+        for (let cx = r.x >> 7; cx <= (r.x + r.w) >> 7; cx++) list.push(cy * 1000 + cx);
+      }
+      return list;
+    };
     const centerX = virtualWidth / 2;
     const centerY = virtualHeight / 2;
 
     for (let i = 0; i < sorted.length; i++) {
       const word = sorted[i];
-      const weight = Math.sqrt(word.count / maxCount);
-      const fontSize = Math.round(minFont + (maxFont - minFont) * weight);
+      const fontSize = Math.max(16, Math.round(maxFont * sizeOf(word.weight)));
 
-      ctx.font = `${fontSize}px ${FONT_FAMILY}`;
-      const metrics = ctx.measureText(word.term);
-      const w = Math.ceil(metrics.width) + padding * 2;
+      const w = Math.ceil(measure(word.term) * fontSize / 100) + padding * 2;
       const h = Math.ceil(fontSize * 1.0) + padding * 2;
 
       const spin = (prng() * 2 - 1) * Math.PI;
-      const maxAttempts = 500;
+      const maxAttempts = 1500;
 
       let placedOne: PlacedWord | null = null;
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const t = attempt / 4;
-        const r = 5 * t;
-        const angle = t + spin;
+        // A spiral as wide as the box, reaching past its corners at the end
+        const r = Math.sqrt(attempt / maxAttempts) * 1.42;
+        const angle = attempt * 2.4 + spin;
 
-        const x = centerX + r * Math.cos(angle) - w / 2;
-        const y = centerY + r * Math.sin(angle) - h / 2;
+        const x = centerX + r * centerX * Math.cos(angle) - w / 2;
+        const y = centerY + r * centerY * Math.sin(angle) - h / 2;
 
         if (x < 0 || y < 0 || x + w > virtualWidth || y + h > virtualHeight) continue;
 
         const rect = { x, y, w, h };
 
-        let overlap = false;
-        // Optimization: Check collisions from largest (first placed) to smallest
-        for (let j = 0; j < placedWords.length; j++) {
-          if (rectsOverlap(rect, placedWords[j])) {
-            overlap = true;
-            break;
-          }
-        }
+        const overlap = cellsOf(rect).some(c => cells.get(c)?.some(other => rectsOverlap(rect, other)));
         if (overlap) continue;
 
         placedOne = {
@@ -147,24 +164,27 @@ export default function WordCloudCanvas({
         break;
       }
 
-      if (placedOne) placedWords.push(placedOne);
+      if (placedOne) {
+        const word = placedOne;
+        placedWords.push(word);
+        cellsOf(word).forEach(c => cells.set(c, [...(cells.get(c) ?? []), word]));
+      }
     }
 
     return placedWords;
-  }, [items, seed, width, height, maxWords, virtualWidth, virtualHeight]);
+  }, [near, items, seed, width, maxWords, virtualWidth, virtualHeight]);
 
+  // Only the shared picture is drawn on a canvas. On the page the words are SVG text: some browsers show an empty canvas.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || width <= 0 || height <= 0) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Canvas size should match virtual size for high quality zoom
     canvas.width = virtualWidth;
     canvas.height = virtualHeight;
-    // Display size is constrained by the container via CSS, but TransformComponent handles scale
-    canvas.style.width = `${virtualWidth}px`;
-    canvas.style.height = `${virtualHeight}px`;
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
 
     ctx.clearRect(0, 0, virtualWidth, virtualHeight);
 
@@ -185,35 +205,44 @@ export default function WordCloudCanvas({
   const hasData = items && items.length > 0;
 
   return (
-    <div ref={containerRef} className="w-full relative group">
-      {hasData && width > 0 && (
+    <div ref={containerRef} className="w-full relative group" style={hasData ? { height } : undefined}>
+      {hasData && still && <canvas ref={canvasRef} />}
+
+      {hasData && !still && near && width > 0 && (
         <TransformWrapper
-          initialScale={1 / virtualScale}
-          minScale={0.5 / virtualScale}
-          maxScale={4}
+          initialScale={1}
+          minScale={0.5}
+          maxScale={16}
           centerOnInit={true}
-          wheel={{ step: 0.1 }}
+          // At rest, scrolling and swiping belong to the page; pinch, Ctrl + wheel or the buttons zoom.
+          wheel={{ step: 0.1, wheelDisabled: true }}
+          panning={{ disabled: !zoomed }}
+          onTransformed={(_, { scale }) => setZoomed(scale > 1.05)}
         >
           {({ zoomIn, zoomOut, resetTransform }) => (
             <>
               <div className="absolute top-2 right-2 z-10 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                <button onClick={() => zoomIn()} className="p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-md border border-white/10 backdrop-blur-sm" title="Zoom In">
+                <button onClick={() => zoomIn()} className="p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-md border border-white/10 backdrop-blur-sm" aria-label="放大">
                   <ZoomIn size={16} />
                 </button>
-                <button onClick={() => zoomOut()} className="p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-md border border-white/10 backdrop-blur-sm" title="Zoom Out">
+                <button onClick={() => zoomOut()} className="p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-md border border-white/10 backdrop-blur-sm" aria-label="缩小">
                   <ZoomOut size={16} />
                 </button>
-                <button onClick={() => resetTransform()} className="p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-md border border-white/10 backdrop-blur-sm" title="Reset">
+                <button onClick={() => resetTransform()} className="p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-md border border-white/10 backdrop-blur-sm" aria-label="还原">
                   <RotateCcw size={16} />
                 </button>
               </div>
-              <div className="w-full overflow-hidden rounded-2xl border border-white/10 bg-black/30 cursor-grab active:cursor-grabbing" style={{ height: `${height}px` }}>
+              <div className={`w-full overflow-hidden ${zoomed ? 'cursor-grab active:cursor-grabbing' : ''}`} style={{ height: `${height}px` }}>
                 <TransformComponent wrapperStyle={{ width: '100%', height: '100%' }}>
-                  <canvas
-                    ref={canvasRef}
-                    role="img"
-                    aria-label="Word cloud"
-                  />
+                  <svg
+                    width={width} height={height} viewBox={`0 0 ${virtualWidth} ${virtualHeight}`}
+                    role="img" aria-label={`词云：${items.slice(0, 20).map(w => w.term).join('、')}`}
+                    fontFamily={FONT_FAMILY} fillOpacity={0.9} className="pointer-events-none select-none"
+                  >
+                    {placed.map(w => (
+                      <text key={w.term} x={w.x + padding} y={w.y + padding + w.fontSize * 0.86} fontSize={w.fontSize} fill={w.color}>{w.term}</text>
+                    ))}
+                  </svg>
                 </TransformComponent>
               </div>
             </>

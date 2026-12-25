@@ -1,5 +1,5 @@
 // Shared helpers for the time-of-day views (homepage section and the personal report).
-import type { TimeAwardKey, TimeRhythm } from '../../../types/data';
+import type { RhythmPoint, TimeAwardKey } from '../../../types/data';
 
 export const hourText = (h: number) => `${String(h).padStart(2, '0')}:00`;
 export const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -13,12 +13,6 @@ export function levelScale(grid: number[][]): (v: number) => number {
   return v => (v <= 0 ? 0 : 1 + cuts.filter(c => v > c).length);
 }
 
-/** One member on the rhythm map: mean time of day (minutes since the day start) and log2(weekend / weekday). */
-export interface RhythmPoint {
-  cx: number;
-  cy: number;
-}
-
 /** Quadrants: above/below "weekend = weekday", earlier/later than the group's mean time. */
 export const QUADRANTS = [
   { key: 'we-early', label: '周末早鸟派', weekend: true, late: false },
@@ -29,15 +23,6 @@ export const QUADRANTS = [
 
 export function quadrantOf(p: RhythmPoint, groupCenter: number) {
   return QUADRANTS.find(q => q.weekend === p.cy >= 0 && q.late === p.cx >= groupCenter)!;
-}
-
-/** Ranked members as anonymous points (top `limit` by messages). */
-export function rhythmPoints(tr: TimeRhythm, limit = 60): Array<RhythmPoint & { uid: string }> {
-  return Object.entries(tr.users)
-    .filter(([, u]) => u.eligible && u.center_minute != null && u.weekend_ratio != null && u.weekend_ratio > 0)
-    .sort((a, b) => b[1].message_count - a[1].message_count)
-    .slice(0, limit)
-    .map(([uid, u]) => ({ uid, cx: u.center_minute!, cy: Math.log2(u.weekend_ratio!) }));
 }
 
 export const TIME_AWARDS: Record<TimeAwardKey, { icon: string; title: string }> = {

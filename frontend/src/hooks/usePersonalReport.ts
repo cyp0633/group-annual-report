@@ -1,19 +1,19 @@
 import { useEffect, useMemo } from 'react';
 import { useData } from '../contexts/DataContext';
-import { deduplicateTimelineByTopicId } from '../utils/timelineUtils';
-import { QUADRANTS, quadrantOf, rhythmPoints, type RhythmPoint } from '../components/viz/rhythm/rhythm';
+import { indexTopics } from '../components/timeline/topics';
+import { personalTopics, type PersonalTopics } from './personalTopics';
+import { QUADRANTS, quadrantOf } from '../components/viz/rhythm/rhythm';
 import type {
   MessagingStyle,
   TimeAwardKey,
-  Topic,
-  UserAnnualSummary,
+  ReportPayload,
+  RhythmPoint,
   UserIllustrations,
-  UserMap,
   UserMediaData,
+  UserReactions,
+  Verdict,
   WordCloudItem,
 } from '../types/data';
-
-export type UserEntry = UserMap[string];
 
 export interface StyleMetric {
   key: string;
@@ -22,20 +22,12 @@ export interface StyleMetric {
   note: string | null;
 }
 
-export interface TopicLine {
-  topicId: number;
-  title: string;
-  month: number | null;
-  mine: number | null; // the user's own messages in it, when known
-  total: number;
-}
-
 export interface Friend {
   uid: string;
   nickname: string;
   avatar?: string;
-  shared: number; // topics both took part in
-  overlap: number; // Jaccard index of the two topic sets, 0-1
+  shared: number; // conversations both took part in
+  overlap: number; // Jaccard index of the two sets, 0-1
 }
 
 /** The person's own time-of-day data (time_rhythm.json), each figure placed against the group. */
@@ -71,16 +63,16 @@ export interface Badge {
 
 export interface PersonalReportData {
   uid: string;
-  user: UserEntry;
   nickname: string;
+  avatar?: string;
   year: string;
 
   rank: number;
   totalUsers: number;
   beatsByMessages: number;
+  messages: number;
   activeDays: number | null;
   longestStreak: number | null;
-  topicCount: number;
   repliesReceived: number;
   featured: number;
   repeats: number;
@@ -97,19 +89,18 @@ export interface PersonalReportData {
   styleLabel: string | null;
   rhythm: PersonalRhythm | null;
 
-  topics: TopicLine[];
-  firestarter: number | null;
-  revived: number | null;
-  loyalty: { label: string; dominantRatio: number } | null;
+  topics: PersonalTopics | null;
   words: WordCloudItem[];
 
   friends: Friend[];
-  connections: { count: number; beats: number } | null; // people interacted with directly
+  connections: { count: number; beats: number } | null; // direct interactions
   quotes: Array<{ text: string; refs: number }>;
+  reactions: (UserReactions & { beats: number }) | null; // emoji reactions received
 
   media: UserMediaData | null;
   badges: Badge[] | null;
-  summary: UserAnnualSummary | null;
+  verdict: Verdict | null;
+  illustrated: boolean;
   illustrations: UserIllustrations;
 }
 
@@ -126,9 +117,6 @@ function versus(pct: number, template: string, top: string): string {
   return pct >= 100 ? top : template.replace('{p}', String(pct));
 }
 
-const topicTotal = (t: Topic) =>
-  (t as Topic & { total_topic_messages?: number }).total_topic_messages || t.messages || t.message_count || 0;
-
 function styleLabelOf(s: MessagingStyle): string {
   if (s.avg_message_length_words > 30) return '长篇大论者';
   if (s.max_consecutive_messages >= 5) return '连珠炮';
@@ -137,71 +125,34 @@ function styleLabelOf(s: MessagingStyle): string {
   return '随性聊天者';
 }
 
-const loyaltyLabel = (score: number) => (score > 0.7 ? '专注型' : score > 0.4 ? '爱好者型' : '全能型');
-
-export function usePersonalReport(uid: string | null): PersonalReportData | null {
-  const {
-    meta,
-    users,
-    timeline,
-    userPersona,
-    userMessagingStyle,
-    socialCentrality,
-    topicLoyalty,
-    userWordcloudYearly,
-    userActivityMetrics,
-    userCheckInStreakDays,
-    userAnnualSummaries,
-    mediaStats,
-    illustrations,
-    timeRhythm,
-    loadUserPersona,
-    loadUserMessagingStyle,
-    loadSocialCentrality,
-    loadTopicLoyalty,
-    loadUserWordcloudYearly,
-    loadUserActivityMetrics,
-    loadUserCheckInStreakDays,
-    loadUserAnnualSummaries,
-    loadMediaStats,
-    loadIllustrations,
-    loadTimeRhythm,
-  } = useData();
+/** The report of the member who is logged in, from their own data and the public files. */
+export function usePersonalReport(own: ReportPayload | null): PersonalReportData | null {
+  const { meta, users, topics: topicsData, graphData, timeRhythm: tr, loadGraphData, loadTopics, loadTimeRhythm } = useData();
 
   useEffect(() => {
-    loadUserPersona();
-    loadUserMessagingStyle();
-    loadSocialCentrality();
-    loadTopicLoyalty();
-    loadUserWordcloudYearly();
-    loadUserActivityMetrics();
-    loadUserCheckInStreakDays();
-    loadUserAnnualSummaries();
-    loadMediaStats();
-    loadIllustrations();
+    loadGraphData();
+    loadTopics();
     loadTimeRhythm();
     // The loaders are recreated on every render but each runs only once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const index = useMemo(() => (topicsData ? indexTopics(topicsData) : null), [topicsData]);
+
   return useMemo(() => {
-    if (!uid || !users[uid]) return null;
-    const user = users[uid];
-    const allUsers = Object.values(users);
-    const counts = allUsers.map(u => u.message_count);
+    if (!own) return null;
+    const { qq: uid, stats, persona, style, media, group } = own;
+    const nickname = users[uid]?.nickname || uid;
+    const counts = group.message_count;
 
     // Ranking: tied counts share a rank.
     const sorted = [...counts].sort((a, b) => b - a);
-    const rank = sorted.indexOf(user.message_count) + 1;
+    const rank = sorted.indexOf(stats.message_count) + 1;
 
     // Rhythm and style, each placed against the whole group.
-    const persona = userPersona?.[uid];
-    const style = userMessagingStyle?.[uid];
-    const styles = Object.values(userMessagingStyle || {});
     const hours = persona?.active_hours?.length === 24 ? persona.active_hours : null;
     const peakHour = hours && hours.some(h => h > 0) ? hours.indexOf(Math.max(...hours)) : null;
     const nightRatio = style?.night_owl_ratio ?? null;
-    const latencies = styles.map(s => s.median_reply_latency_seconds).filter((x): x is number => x !== null);
     const latencySeconds = style?.median_reply_latency_seconds ?? null;
 
     const styleMetrics: StyleMetric[] = [];
@@ -210,15 +161,15 @@ export function usePersonalReport(uid: string | null): PersonalReportData | null
         key: 'length',
         label: '平均每条',
         value: `${Math.round(style.avg_message_length_words)}字`,
-        note: versus(beats(styles.map(s => s.avg_message_length_words), style.avg_message_length_words), '比{p}%的群友话多', '全群话最多'),
+        note: versus(beats(group.style.avg_message_length_words, style.avg_message_length_words), '比{p}%的群友话多', '全群话最多'),
       });
       styleMetrics.push({
         key: 'reply',
         label: '回复/引用率',
         value: `${Math.round(style.reply_rate)}%`,
-        note: versus(beats(styles.map(s => s.reply_rate), style.reply_rate), '高于{p}%的群友', '全群最高'),
+        note: versus(beats(group.style.reply_rate, style.reply_rate), '高于{p}%的群友', '全群最高'),
       });
-      const streaks = styles.map(s => s.max_consecutive_messages).sort((a, b) => b - a);
+      const streaks = [...group.style.max_consecutive_messages].sort((a, b) => b - a);
       styleMetrics.push({
         key: 'burst',
         label: '最长连发',
@@ -229,71 +180,28 @@ export function usePersonalReport(uid: string | null): PersonalReportData | null
         key: 'emoji',
         label: '每条表情',
         value: style.emoji_density.toFixed(2),
-        note: versus(beats(styles.map(s => s.emoji_density), style.emoji_density), '多于{p}%的群友', '全群最多'),
+        note: versus(beats(group.style.emoji_density, style.emoji_density), '多于{p}%的群友', '全群最多'),
       });
     }
 
-    // Topics: prefer the user's own message counts per topic.
-    const uniqueTopics = deduplicateTimelineByTopicId(timeline);
-    const topicById = new Map(uniqueTopics.map(t => [t.topic_id, t]));
-    const numericUid = Number(uid);
-    const myTopics = uniqueTopics.filter(t => (t.participants || []).includes(numericUid));
-    let topics: TopicLine[];
-    if (persona?.top_topics?.length) {
-      topics = persona.top_topics
-        .filter(tt => topicById.has(tt.topic_id))
-        .map(tt => {
-          const t = topicById.get(tt.topic_id)!;
-          return { topicId: t.topic_id, title: t.title, month: monthOf(t.start_ts), mine: tt.message_count, total: topicTotal(t) };
-        });
-    } else {
-      topics = [...myTopics]
-        .sort((a, b) => topicTotal(b) - topicTotal(a))
-        .map(t => ({ topicId: t.topic_id, title: t.title, month: monthOf(t.start_ts), mine: null, total: topicTotal(t) }));
-    }
-    topics = topics.slice(0, 5);
-
-    // Friends: Jaccard overlap of topic sets.
-    const topicSets: Record<string, Set<number>> = {};
-    uniqueTopics.forEach(t => {
-      (t.participants || []).forEach(p => {
-        (topicSets[String(p)] ||= new Set()).add(t.topic_id);
-      });
-    });
-    const shared: Record<string, number> = {};
-    myTopics.forEach(t => {
-      (t.participants || []).forEach(p => {
-        if (p !== numericUid) shared[String(p)] = (shared[String(p)] || 0) + 1;
-      });
-    });
-    const friends: Friend[] = Object.entries(shared)
-      .filter(([other]) => users[other])
-      .map(([other, n]) => {
-        const union = myTopics.length + (topicSets[other]?.size || 0) - n;
-        return {
-          uid: other,
-          nickname: users[other].nickname || other,
-          avatar: users[other].avatar_data_url,
-          shared: n,
-          overlap: union > 0 ? n / union : 0,
-        };
-      })
+    // Topics, all from the public topics.json
+    const topics = index && personalTopics(index, uid);
+    const friends: Friend[] = (topics?.shared ?? [])
+      .filter(f => users[f.uid])
+      .map(f => ({ uid: f.uid, nickname: users[f.uid].nickname || f.uid, avatar: users[f.uid].avatar_data_url, shared: f.count, overlap: f.overlap }))
       .sort((a, b) => b.overlap - a.overlap || b.shared - a.shared)
       .slice(0, 4);
+    const often = (values: number[], v: number) => v > 0 && beats(values, v) >= 75;
 
     // Time of day, compared with everyone who has a grid of their own
     let rhythm: PersonalRhythm | null = null;
-    const tr = timeRhythm;
-    const mine = tr?.users[uid];
+    const mine = own.rhythm;
     if (tr && tr.group && mine?.heatmap) {
-      const peers = Object.values(tr.users).filter(u => u.heatmap);
-      const ratios = peers.map(u => u.weekend_ratio).filter((x): x is number => x != null);
       const groupCenter = tr.group.center_minute;
       const me: RhythmPoint | null =
         mine.center_minute != null && mine.weekend_ratio != null && mine.weekend_ratio > 0
           ? { cx: mine.center_minute, cy: Math.log2(mine.weekend_ratio) }
           : null;
-      const others = rhythmPoints(tr).filter(p => p.uid !== uid);
       const quadrant = me && groupCenter != null ? quadrantOf(me, groupCenter) : null;
       const awards = (Object.entries(tr.awards) as Array<[TimeAwardKey, NonNullable<(typeof tr.awards)[TimeAwardKey]>]>)
         .flatMap(([key, ranking]) => {
@@ -309,16 +217,16 @@ export function usePersonalReport(uid: string | null): PersonalReportData | null
         last: mine.median_last,
         center: mine.center,
         lateNights: mine.late_nights,
-        lateBeats: beats(peers.map(u => u.late_nights), mine.late_nights),
+        lateBeats: beats(group.rhythm.late_nights, mine.late_nights),
         earlyMornings: mine.early_mornings,
-        earlyBeats: beats(peers.map(u => u.early_mornings), mine.early_mornings),
+        earlyBeats: beats(group.rhythm.early_mornings, mine.early_mornings),
         weekendRatio: mine.weekend_ratio,
-        weekendBeats: mine.weekend_ratio != null ? beats(ratios, mine.weekend_ratio) : null,
+        weekendBeats: mine.weekend_ratio != null ? beats(group.rhythm.weekend_ratio, mine.weekend_ratio) : null,
         workShare: mine.work_share,
-        workBeats: beats(peers.map(u => u.work_share), mine.work_share),
+        workBeats: beats(group.rhythm.work_share, mine.work_share),
         focus: { start: mine.focus.start_hour, share: mine.focus.share },
         quadrant,
-        points: others,
+        points: group.points,
         me,
         groupCenter,
         dayStart: tr.day_start_hour,
@@ -326,28 +234,26 @@ export function usePersonalReport(uid: string | null): PersonalReportData | null
       };
     }
 
-    const centrality = socialCentrality?.[uid];
-    const degrees = Object.values(socialCentrality || {}).map(c => c.degree);
-    const loyalty = topicLoyalty?.[uid];
-    const media = mediaStats?.by_user?.[uid] ?? null;
+    const replies = (graphData?.nodes ?? []).map(node => ({ id: String(node.id), count: node.sent + node.received }));
+    const ownReplies = replies.find(node => node.id === uid);
 
     const badges: Badge[] | null =
       style && persona
         ? [
             { text: '闪电侠', unlocked: style.median_reply_latency_seconds !== null && style.median_reply_latency_seconds < 60 },
-            { text: '话题复燃者', unlocked: persona.reviver_count > 0 },
             {
               text: '3AM俱乐部',
               unlocked: rhythm
                 ? rhythm.lateNights >= 10 && rhythm.lateBeats >= 75
                 : style.chronotype_label === 'Night Owl',
             },
-            { text: '话题发起者', unlocked: persona.firestarter_topics_count >= 5 },
+            { text: '起头的人', unlocked: !!topics && often(topics.group.started, topics.started) },
+            { text: '名场面常客', unlocked: !!topics && topics.scenes.attended >= Math.max(1, topics.scenes.total * 0.7) },
             { text: '连珠炮', unlocked: style.max_consecutive_messages >= 5 },
             { text: '长篇大论', unlocked: style.avg_message_length_words > 30 },
-            { text: '话题达人', unlocked: user.topic_participation_count >= 20 },
+            { text: '哪都有你', unlocked: !!topics && often(topics.group.count, topics.count) },
             { text: '表情包大师', unlocked: style.emoji_density > 0.5 },
-            { text: '人气王', unlocked: user.reply_received_count >= 100 },
+            { text: '人气王', unlocked: stats.reply_received_count >= 100 },
           ]
         : null;
 
@@ -355,49 +261,40 @@ export function usePersonalReport(uid: string | null): PersonalReportData | null
 
     return {
       uid,
-      user,
-      nickname: user.nickname || uid,
+      nickname,
+      avatar: users[uid]?.avatar_data_url,
       year,
       rank,
-      totalUsers: allUsers.length,
-      beatsByMessages: beats(counts, user.message_count),
-      activeDays: userActivityMetrics?.[uid]?.active_days ?? null,
-      longestStreak: userCheckInStreakDays?.[uid] ?? null,
-      topicCount: user.topic_participation_count,
-      repliesReceived: user.reply_received_count,
-      featured: user.featured_message_count ?? 0,
-      repeats: user.repeat_count ?? 0,
-      withdrawn: user.withdrawn_message_count ?? 0,
+      totalUsers: counts.length,
+      beatsByMessages: beats(counts, stats.message_count),
+      messages: stats.message_count,
+      activeDays: own.active_days,
+      longestStreak: own.longest_streak,
+      repliesReceived: stats.reply_received_count,
+      featured: stats.featured_message_count ?? 0,
+      repeats: stats.repeat_count ?? 0,
+      withdrawn: stats.withdrawn_message_count ?? 0,
       hours,
       peakHour,
       chronotype: style?.chronotype_label ?? null,
       nightRatio,
-      nightBeats: nightRatio === null ? null : beats(styles.map(s => s.night_owl_ratio ?? 0), nightRatio),
+      nightBeats: nightRatio === null ? null : beats(group.style.night_owl_ratio, nightRatio),
       latencySeconds,
-      latencyBeats: latencySeconds === null ? null : beats(latencies, latencySeconds, true),
+      latencyBeats: latencySeconds === null ? null : beats(group.style.median_reply_latency_seconds, latencySeconds, true),
       style: styleMetrics,
       styleLabel: style ? styleLabelOf(style) : null,
       rhythm,
       topics,
-      firestarter: persona?.firestarter_topics_count ?? null,
-      revived: persona?.reviver_count ?? null,
-      loyalty: loyalty ? { label: loyaltyLabel(loyalty.loyalty_score), dominantRatio: loyalty.dominant_topic_ratio } : null,
-      words: (userWordcloudYearly?.[uid] || []).slice(0, 12),
+      words: own.words,
       friends,
-      connections: centrality ? { count: centrality.degree, beats: beats(degrees, centrality.degree) } : null,
-      quotes: (persona?.top_quoted_messages || []).slice(0, 3).map(q => ({ text: q.text, refs: q.reference_count })),
+      connections: ownReplies ? { count: ownReplies.count, beats: beats(replies.map(node => node.count), ownReplies.count) } : null,
+      quotes: (persona?.top_quoted_messages || []).filter(q => !/^(\s*<[^>]*>\s*)*$/.test(q.text)).slice(0, 3).map(q => ({ text: q.text, refs: q.reference_count })),
+      reactions: own.reactions && { ...own.reactions, beats: beats(group.reactions, own.reactions.received) },
       media,
       badges,
-      summary: userAnnualSummaries?.[uid] ?? null,
-      illustrations: illustrations?.[uid] ?? {},
+      verdict: own.summary?.style ? own.summary : null, // texts of an older kind have no style
+      illustrated: own.illustrated,
+      illustrations: own.illustrations,
     };
-  }, [
-    uid, users, timeline, meta, userPersona, userMessagingStyle, socialCentrality, topicLoyalty, userWordcloudYearly,
-    userActivityMetrics, userCheckInStreakDays, userAnnualSummaries, mediaStats, illustrations, timeRhythm,
-  ]);
-}
-
-function monthOf(ts: string | undefined): number | null {
-  const m = ts ? Number(ts.slice(5, 7)) : NaN;
-  return Number.isFinite(m) && m >= 1 && m <= 12 ? m : null;
+  }, [own, users, index, meta, graphData, tr]);
 }

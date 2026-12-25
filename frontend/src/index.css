@@ -1,5 +1,46 @@
 @import "tailwindcss";
 
+@theme {
+  --animate-draw-year: draw-year 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* From left to right. The dots reach a little past the box they are in. */
+  @keyframes draw-year {
+    from { clip-path: inset(-12px 100% -12px -12px); }
+    to { clip-path: inset(-12px); }
+  }
+
+  --animate-star-in: star-in 0.5s ease-out backwards;
+
+  --animate-glass-in: glass-in 0.5s ease-out backwards;
+
+  @keyframes glass-in {
+    from { opacity: 0; }
+  }
+
+  @keyframes star-in {
+    from { opacity: 0; transform: scale(0); }
+  }
+}
+
+/* The sky of the landing page */
+.sky-star {
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (hover: hover) {
+  .sky-star:hover {
+    transform: scale(1.1);
+  }
+
+  .sky-star:hover circle:last-child {
+    fill-opacity: 1;
+    stroke: #fff;
+    stroke-width: 2;
+  }
+}
+
 @layer base {
   html {
     font-family: 'Inter', 'Space Grotesk', system-ui, sans-serif;
@@ -32,4 +73,21 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #475569;
+}
+
+/* What framer-motion moves is covered by MotionConfig in App.tsx */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}
+
+
+/* A picture has no tooltip and no link behind a title that was cut off */
+[data-share-sheet] .truncate {
+  overflow: visible;
+  white-space: normal;
 }

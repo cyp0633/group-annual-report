@@ -57,7 +57,7 @@ export const HourBars: React.FC<{ hours: number[]; peak: number | null; color: s
 };
 
 interface ChapterSectionProps {
-  id: string;
+  id?: string;
   number: number;
   title: string;
   color: string;

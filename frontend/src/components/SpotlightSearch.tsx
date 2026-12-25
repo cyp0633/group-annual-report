@@ -2,12 +2,20 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useData } from '../contexts/DataContext';
 import { Dialog, DialogPanel, Transition, TransitionChild } from '@headlessui/react';
-import { Search, User, MessageSquare } from 'lucide-react';
+import { Search, MessageSquare, Waypoints } from 'lucide-react';
 import Fuse from 'fuse.js';
-import { deduplicateTimelineByTopicId } from '../utils/timelineUtils';
+import { plainText } from './timeline/topics';
+
+interface SearchItem {
+  type: 'storyline' | 'instance';
+  id: string;
+  title: string;
+  text: string;
+  sub: string;
+}
 
 const SpotlightSearch: React.FC = () => {
-  const { timeline, users } = useData();
+  const { topics, loadTopics, users } = useData();
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
@@ -24,58 +32,37 @@ const SpotlightSearch: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Initialize Fuse
+  useEffect(() => {
+    if (isOpen) loadTopics();
+    // loadTopics is a new function on every render and runs only once anyway.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
   const fuse = useMemo(() => {
-    if (!timeline.length && !Object.keys(users).length) return null;
-
-    // Deduplicate timeline by topic_id (keep first occurrence)
-    const uniqueTimeline = deduplicateTimelineByTopicId(timeline);
-
-    const topicDocs = uniqueTimeline.map(t => ({
-      type: 'topic',
-      id: t.topic_id,
-      title: t.title,
-      text: t.summary,
-      display: t.title,
-      sub: new Date(t.start_ts).toLocaleDateString()
+    const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('zh-CN');
+    const storylines: SearchItem[] = (topics?.storylines ?? []).map(s => ({
+      type: 'storyline', id: s.id, title: plainText(s.title, users), text: plainText(s.summary, users), sub: `主线，${s.count}次`,
     }));
-
-    const userDocs = Object.entries(users).map(([uid, u]) => ({
-      type: 'user',
-      id: uid,
-      title: u.nickname || uid,
-      text: uid,
-      display: u.nickname || uid,
-      sub: uid
+    const instances: SearchItem[] = (topics?.instances ?? []).map(i => ({
+      type: 'instance', id: i.id, title: plainText(i.title, users), text: plainText(i.summary, users), sub: day(i.day),
     }));
-
-    return new Fuse([...topicDocs, ...userDocs], {
-      keys: ['title', 'text'],
-      threshold: 0.3
+    // ignoreLocation: a match late in a summary counts as much as one at its start.
+    return new Fuse([...storylines, ...instances], {
+      keys: [{ name: 'title', weight: 2 }, 'text'],
+      threshold: 0.2,
+      ignoreLocation: true,
     });
-  }, [timeline, users]);
+  }, [topics, users]);
 
   const results = useMemo(() => {
     if (!query || !fuse) return [];
     return fuse.search(query).slice(0, 10).map(r => r.item);
   }, [query, fuse]);
 
-  const handleSelect = (item: any) => {
+  const handleSelect = (item: SearchItem) => {
     setIsOpen(false);
     setQuery('');
-    if (item.type === 'topic') {
-      // Navigate to timeline with topic param to open modal
-      // We need to implement this logic in Timeline.tsx
-      navigate(`/timeline?topic_id=${item.id}`);
-    } else {
-      // Navigate to report
-      // We might need to handle query param in PersonalReport too if we want auto-open
-      // But for now let's just go there and user can type? No that's bad UX.
-      // Let's assume we can pass state or query param.
-      // PersonalReport current implementation takes manual input. 
-      // I should update PersonalReport to read from URL param.
-      navigate(`/report?qq=${item.id}`);
-    }
+    navigate(item.type === 'storyline' ? `/timeline?s=${item.id}` : `/timeline?i=${item.id}`);
   };
 
   return (
@@ -108,7 +95,7 @@ const SpotlightSearch: React.FC = () => {
                 <Search className="w-6 h-6 text-gray-400" />
                 <input
                   className="flex-1 bg-transparent text-xl text-white placeholder-gray-500 focus:outline-none"
-                  placeholder="搜索话题或群友…"
+                  placeholder="搜索话题…"
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   autoFocus
@@ -118,21 +105,21 @@ const SpotlightSearch: React.FC = () => {
 
               {results.length > 0 && (
                 <div className="max-h-[60vh] overflow-y-auto py-2">
-                  {results.map((item: any) => (
+                  {results.map(item => (
                     <button
                       key={`${item.type}-${item.id}`}
                       onClick={() => handleSelect(item)}
                       className="w-full flex items-center gap-4 px-4 py-3 hover:bg-white/10 transition-colors text-left group"
                     >
-                      <div className={`w-10 h-10 rounded-full flex items-center justify-center ${item.type === 'user' ? 'bg-cyan-900 text-cyan-400' : 'bg-purple-900 text-purple-400'}`}>
-                        {item.type === 'user' ? <User size={20} /> : <MessageSquare size={20} />}
+                      <div className="w-10 h-10 rounded-full flex items-center justify-center bg-purple-900 text-purple-400">
+                        {item.type === 'storyline' ? <Waypoints size={20} /> : <MessageSquare size={20} />}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="text-white font-medium truncate group-hover:text-cyan-300 transition-colors">{item.display}</div>
-                        <div className="text-sm text-gray-500 truncate">{item.type === 'topic' ? item.text : `QQ: ${item.sub}`}</div>
+                        <div className="text-white font-medium truncate group-hover:text-cyan-300 transition-colors">{item.title}</div>
+                        <div className="text-sm text-gray-500 truncate">{item.text}</div>
                       </div>
-                      {item.type === 'topic' && (
-                         <div className="text-xs text-gray-600 font-mono">{item.sub}</div>
+                      {item.sub && (
+                         <div className="shrink-0 text-xs text-gray-500">{item.sub}</div>
                       )}
                     </button>
                   ))}
@@ -147,7 +134,7 @@ const SpotlightSearch: React.FC = () => {
               
               {!query && (
                  <div className="p-4 text-xs text-gray-600 text-center">
-                   输入关键词搜索，支持拼音模糊匹配（取决于 Fuse 配置）
+                   输入关键词或群友昵称，搜主线和每一段对话
                  </div>
               )}
             </DialogPanel>

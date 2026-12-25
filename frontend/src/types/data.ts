@@ -3,67 +3,27 @@ export interface MetaData {
   total_messages: number;
   start_timestamp: string | null;
   end_timestamp: string | null;
-  total_topics: number;
   total_users: number;
   has_global_stats?: boolean;
   withdrawn_message_count?: number;
 }
 
-export interface Topic {
-  topic_id: number;
-  title: string;
-  summary: string;
-  start_ts: string;
-  end_ts: string;
-  message_count?: number; // Legacy field name
-  messages?: number; // Current field name from topic_stats
-  participant_count: number;
-  participants: number[]; // User IDs
-  top_speaker?: number;
-  intensity?: number;
-  hot_reply?: number; // Message ID
-  category?: string;
-  sentiment_score?: number;
-  keywords?: Record<string, number>;
-}
-
-export interface GalaxySegment {
-  topic_id: number;
-  ts: string; // mid-point timestamp for plotting
-  message_count: number;
-  start_ts?: string;
-  end_ts?: string;
-  title?: string;
-  summary?: string;
-}
-
-export interface UserStats {
-  message_count: number;
-  topic_participation_count: number;
-  reply_received_count: number;
-  longest_gap_break?: number;
-  featured_message_count?: number;
-}
-
-export interface User {
-  user_id: number; // In JSON keys are strings, but we might parse them
-  nickname?: string;
-  avatar_data_url?: string;
-  stats: UserStats;
-}
-
 export interface GraphNode {
-  id: string; // User ID
+  id: number;
   name: string;
-  val?: number; // Size/Importance (Optional now)
-  category?: number;
+  sent: number; // times they answered others
+  received: number; // times others answered them
 }
 
+/** Two members who answered each other; one edge per pair. */
 export interface GraphLink {
-  source: string;
-  target: string;
-  value?: number; // Weight
-  weight?: number; // Backend uses "weight"
+  source: number;
+  target: number;
+  weight: number; // forward + back
+  forward: number; // source answered target
+  back: number;
+  replies: number; // how many of them used the reply button
+  affinity: number | null; // times the interactions expected from how active both are; null if too few to tell
 }
 
 export interface GraphData {
@@ -71,52 +31,37 @@ export interface GraphData {
   edges: GraphLink[];
 }
 
-export interface SearchResult {
-  topic_id: number;
-  title: string;
-  summary: string;
-}
-
 export interface GlobalStats {
-  date_series: Array<{
-    date: string;
-    message_count: number;
-    active_users: number;
-    active_topics: number;
-  }>;
   month_series: Array<{
     month: string;
     message_count: number;
     active_users: number;
-    active_topics: number;
     top_speaker?: {
       by_messages: { user_id: number; value: number } | null;
       by_length: { user_id: number; value: number } | null;
     };
   }>;
-  hour_heatmap: number[][]; // 7x24 matrix (weekday x hour)
-  total_by_hour: number[]; // 24 elements
   top_active_hours: Array<{
     hour: number;
     message_count: number;
   }>;
+  avg_message_length: number; // mean of the members' own averages
+  reaction_total?: number; // emoji reactions on all messages
+  // The same period of the year before, when the input holds it
+  previous_year?: {
+    start: string;
+    end: string;
+    total_messages: number;
+    total_users: number;
+    withdrawn_message_count: number;
+    peak_hour: number;
+    avg_message_length: number;
+    reaction_total: number;
+  } | null;
 }
 
-// Map structure for users.json
-export interface UserMap {
-  [key: string]: {
-    nickname?: string;
-    message_count: number;
-    topic_participation_count: number;
-    reply_received_count: number;
-    withdrawn_message_count?: number;
-    repeat_count?: number;
-    longest_gap_break?: number;
-    featured_message_count?: number;
-    user_id?: number;
-    avatar_data_url?: string;
-  };
-}
+// users.json: how to show each member, by QQ number
+export type UserMap = Record<string, { nickname?: string; avatar_data_url?: string }>;
 
 export interface MessagingStyle {
   user_id: number;
@@ -124,83 +69,34 @@ export interface MessagingStyle {
   emoji_count: number;
   emoji_density: number;
   question_rate: number;
-  exclamation_rate: number;
   reply_rate: number;
   median_reply_latency_seconds: number | null;
   max_consecutive_messages: number;
-  chronotype_hour: number;
   chronotype_label: string;
   night_owl_ratio?: number;
 }
 
-export interface Centrality {
-  user_id: number;
-  degree: number;
-  betweenness_centrality: number;
-  pagerank: number;
-}
-
-export interface TopicLoyalty {
-  user_id: number;
-  loyalty_score: number;
-  dominant_topic_id: number;
-  dominant_topic_ratio: number;
-}
-
-export interface TopicMetricsExtra {
-  topic_id: number;
-  duration_hours: number;
-  revival_count: number;
-  top_participants: Array<{user_id: number; message_count: number}>;
-}
-
-export interface AchievementStats {
-  night_owls_count: number;
-  sub_60s_responders_count: number;
-  reviver_count: number;
-  firestarter_5plus_count: number;
-  monologuer_5plus_count: number;
-}
-
 export interface UserPersona {
   user_id: number;
-  top_topics: Array<{topic_id: number; message_count: number; rank: number}>;
   active_hours: number[];
-  firestarter_topics_count: number;
-  reviver_count: number;
   top_quoted_messages: Array<{seq: number; text: string; reference_count: number}>;
 }
 
-export interface UserActivityMetric {
-  user_id: number;
-  nickname: string;
-  activity_score: number; // 0-100 scale
-  message_count: number;
-  topic_participation_count: number;
-  reply_engagement: number; // replies sent + received
-  active_days: number;
-  consistency_factor: number; // 0-1 scale
-  breakdown: {
-    message_score: number;
-    topic_score: number;
-    engagement_score: number;
-    days_score: number;
-    consistency_bonus: number; // as percentage
-  };
-}
-
-// Map structure for user_activity_metrics.json
-export interface UserActivityMetricsMap {
-  [key: string]: UserActivityMetric;
-}
-
-export interface UserAnnualSummary {
-  summary_markdown: string;
-  one_liner: string;
-  keywords: string[];
-}
-
-export type UserAnnualSummaryMap = Record<string, UserAnnualSummary>;
+/**
+ * Written by analysis/topic_llm/verdict.py. The cover (one of their own lines, and when they said
+ * it) opens the page, the rest closes it. {{QQ number}} stands for a member in all texts.
+ */
+export type Verdict = {
+  cover_title: string;
+  cover_intro: string;
+  scene: string; // what the illustration shows
+} & (
+  | { style: '原话集'; quotes: Array<{ month: number; context: string; quote: string }> }
+  | { style: '词条'; definition: string; senses: Array<{ label: string; meaning: string; example: string }> }
+  | { style: '列传'; after: string; title: string; paragraphs: string[]; comment: string; notes: Array<{ mark: string; text: string }> }
+  | { style: '判词诗'; title: string; lines: string[]; notes: Array<{ line: number; text: string }> }
+  | { style: '年终鉴定'; summary: string; achievements: string[]; problems: string[]; measures: string[]; conclusion: string }
+);
 
 export interface MediaStats {
   global: {
@@ -219,12 +115,8 @@ export interface MediaStats {
     voice_duration_top3?: Array<[number, number]>; // [user_id, total seconds]
     image_top3: Array<[number, number]>;
     share_top3: Array<[number, number]>;
-    file_top3: Array<[number, number]>;
     academic_top3: Array<[number, number]>;
   };
-  by_user: Record<string, UserMediaData>;
-  // Present when the input also holds the previous year.
-  voice_compare?: VoiceCompare | null;
 }
 
 export interface VoiceTotals {
@@ -232,12 +124,6 @@ export interface VoiceTotals {
   total_duration: number; // seconds
   char_count: number; // transcript length: CJK by character, Latin by word
   transcribed_count: number; // voice messages that have a transcript
-}
-
-export interface VoiceCompare {
-  current: { start: string; end: string };
-  previous: { start: string; end: string }; // the same span one year earlier
-  previous_global: VoiceTotals;
 }
 
 export interface UserMediaData {
@@ -252,7 +138,6 @@ export interface UserMediaData {
   share: {
     count: number;
     platform_counts: Record<string, number>;
-    night_count?: number;
   };
   image: {
     count: number;
@@ -265,22 +150,23 @@ export interface UserMediaData {
   awards: string[];
 }
 
-// illustrations.json, written by an optional pipeline stage. URLs point at
-// files under public/, e.g. /illus/<uid>/hero.webp. Anything missing is skipped.
+// Written by an optional pipeline stage. URLs point at files under public/,
+// e.g. /illus/<uid>/hero.webp. Anything missing is skipped.
 export interface UserIllustrations {
   hero?: string;
   chapters?: Record<string, string>; // chapter key (attendance, rhythm, ...) -> URL
 }
 
-export type IllustrationManifest = Record<string, UserIllustrations>;
-
 export interface WordCloudItem {
   term: string;
-  count: number;
+  count: number; // how often it was said
+  weight?: number; // for the size: longer words count more. Files from before 2026-12-24 have it in `count`
 }
 
 export type MonthlyWordCloudMap = Record<string, WordCloudItem[]>;
-export type YearlyUserWordCloudMap = Record<string, WordCloudItem[]>;
+
+// months.json: what the group called each month (YYYY-MM), and its picture in /data/months/. Written by hand.
+export type MonthCovers = Record<string, { name?: string; image?: string }>;
 
 // time_rhythm.json: when the group talks. Weekday index 0 = Monday.
 // A "day" runs from day_start_hour (04:00) to 03:59 the next morning.
@@ -347,11 +233,63 @@ export interface TimeRhythmUser {
   eligible: boolean; // enough messages and days to rank
 }
 
+/** One member on the rhythm map: mean time of day (minutes since the day start) and log2(weekend / weekday). */
+export interface RhythmPoint {
+  cx: number;
+  cy: number;
+}
+
 export interface TimeRhythm {
   day_start_hour: number;
   weekday_names: string[];
   eligibility: { min_messages: number; min_active_days: number };
   group: TimeRhythmGroup | null;
-  users: Record<string, TimeRhythmUser>;
+  points: RhythmPoint[]; // ranked members, anonymous
   awards: Partial<Record<TimeAwardKey, TimeAwardEntry[]>>;
+}
+
+/** GET /api/report: the private side of one member's report. analysis/publish_site.py writes it. */
+/** Emoji reactions a member received. */
+export interface UserReactions {
+  received: number;
+  message_count: number; // messages with at least one
+  top_messages: Array<{ text: string; timestamp: string; count: number }>; // two reactions or more
+}
+
+export interface ReportPayload {
+  qq: string;
+  stats: {
+    message_count: number;
+    reply_received_count: number;
+    withdrawn_message_count?: number;
+    repeat_count?: number;
+    featured_message_count?: number;
+  };
+  persona: UserPersona | null;
+  style: MessagingStyle | null;
+  active_days: number | null;
+  longest_streak: number | null;
+  words: WordCloudItem[];
+  media: UserMediaData | null;
+  rhythm: TimeRhythmUser | null;
+  reactions: UserReactions | null;
+  summary: Verdict | null;
+  illustrated: boolean; // the verdict has a picture, for usePrivateImage
+  illustrations: UserIllustrations;
+  // Everyone's figures (this member's too), each list sorted by itself, so nobody can be told from them
+  group: {
+    message_count: number[];
+    style: Record<
+      | 'avg_message_length_words'
+      | 'reply_rate'
+      | 'max_consecutive_messages'
+      | 'emoji_density'
+      | 'night_owl_ratio'
+      | 'median_reply_latency_seconds',
+      number[]
+    >;
+    rhythm: Record<'weekend_ratio' | 'late_nights' | 'early_mornings' | 'work_share', number[]>;
+    reactions: number[]; // received
+    points: RhythmPoint[]; // the others on the rhythm map
+  };
 }

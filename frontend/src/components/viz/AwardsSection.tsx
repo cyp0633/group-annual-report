@@ -1,6 +1,8 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, type Variants } from 'framer-motion';
 import UserAvatar from '../ui/UserAvatar';
+import Glass from './Glass';
+import { inTurn, reveal, revealParts } from './reveal';
 
 export interface HallOfFameEntry {
   userId: number;
@@ -13,8 +15,7 @@ export type HallOfFameWinners = HallOfFameEntry | HallOfFameEntry[] | null;
 export interface HallOfFame {
   withdrawNinja: HallOfFameWinners;
   fastestResponder: HallOfFameWinners;
-  mostInfluential: HallOfFameWinners;
-  conversationArchitect: HallOfFameWinners;
+  bestPartners: HallOfFameWinners;
   networkHub: HallOfFameWinners;
   emojiArtist: HallOfFameWinners;
   inquisitor: HallOfFameWinners;
@@ -24,7 +25,14 @@ export interface HallOfFame {
   checkInKing: HallOfFameWinners;
   featuredMessageKing: HallOfFameWinners;
   rednoteScholar: HallOfFameWinners;
+  reactionMagnet: HallOfFameWinners;
 }
+
+// The award is named first, then who won it.
+const winner: Variants = {
+  hidden: { opacity: 0 },
+  shown: (delay: number) => ({ opacity: 1, transition: { delay: delay + 0.2, duration: 0.3 } }),
+};
 
 interface AwardsSectionProps {
   hallOfFame: HallOfFame | null;
@@ -45,125 +53,110 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
     containerClass: string;
     titleClass: string;
     valuePrefix?: string;
-    delay: number;
   }> = [
       {
         key: 'withdrawNinja',
         icon: '💨',
         title: '闪撤忍者',
-        containerClass: 'bg-gradient-to-br from-slate-900/30 to-cyan-900/30 backdrop-blur-md border border-cyan-400/30',
+        containerClass: 'bg-gradient-to-br from-slate-900/30 to-cyan-900/30 bg-black border border-cyan-400/30',
         titleClass: 'text-cyan-200',
         valuePrefix: '平均撤回 ',
-        delay: 1.15,
       },
       {
         key: 'fastestResponder',
         icon: '⚡',
         title: '最快响应者',
-        containerClass: 'bg-gradient-to-br from-cyan-900/30 to-blue-900/30 backdrop-blur-md border border-cyan-500/30',
+        containerClass: 'bg-gradient-to-br from-cyan-900/30 to-blue-900/30 bg-black border border-cyan-500/30',
         titleClass: 'text-cyan-400',
-        delay: 1.2,
       },
       {
-        key: 'mostInfluential',
-        icon: '👑',
-        title: '最具影响力',
-        containerClass: 'bg-gradient-to-br from-purple-900/30 to-pink-900/30 backdrop-blur-md border border-purple-500/30',
+        key: 'bestPartners',
+        icon: '🤝',
+        title: '最佳拍档',
+        containerClass: 'bg-gradient-to-br from-purple-900/30 to-pink-900/30 bg-black border border-purple-500/30',
         titleClass: 'text-purple-400',
-        valuePrefix: '影响力 ',
-        delay: 1.3,
-      },
-      {
-        key: 'conversationArchitect',
-        icon: '🔥',
-        title: '话题建筑师',
-        containerClass: 'bg-gradient-to-br from-orange-900/30 to-red-900/30 backdrop-blur-md border border-orange-500/30',
-        titleClass: 'text-orange-400',
-        valuePrefix: '发起 ',
-        delay: 1.5,
       },
       {
         key: 'networkHub',
         icon: '🕸️',
         title: '社交枢纽',
-        containerClass: 'bg-gradient-to-br from-blue-900/30 to-indigo-900/30 backdrop-blur-md border border-blue-500/30',
+        containerClass: 'bg-gradient-to-br from-blue-900/30 to-indigo-900/30 bg-black border border-blue-500/30',
         titleClass: 'text-blue-400',
-        delay: 1.6,
       },
       {
         key: 'emojiArtist',
         icon: '🎨',
         title: '表情艺术家',
-        containerClass: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/30 backdrop-blur-md border border-yellow-500/30',
+        containerClass: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/30 bg-black border border-yellow-500/30',
         titleClass: 'text-yellow-400',
-        delay: 1.7,
       },
       {
         key: 'inquisitor',
         icon: '❓',
         title: '好奇宝宝',
-        containerClass: 'bg-gradient-to-br from-pink-900/30 to-rose-900/30 backdrop-blur-md border border-pink-500/30',
+        containerClass: 'bg-gradient-to-br from-pink-900/30 to-rose-900/30 bg-black border border-pink-500/30',
         titleClass: 'text-pink-400',
-        delay: 1.8,
       },
       {
         key: 'novelist',
         icon: '📖',
         title: '长文小说家',
-        containerClass: 'bg-gradient-to-br from-green-900/30 to-emerald-900/30 backdrop-blur-md border border-green-500/30',
+        containerClass: 'bg-gradient-to-br from-green-900/30 to-emerald-900/30 bg-black border border-green-500/30',
         titleClass: 'text-green-400',
-        delay: 1.9,
       },
       {
         key: 'attendanceKing',
         icon: '🏅',
         title: '全勤奖',
-        containerClass: 'bg-gradient-to-br from-teal-900/30 to-emerald-900/30 backdrop-blur-md border border-teal-500/30',
+        containerClass: 'bg-gradient-to-br from-teal-900/30 to-emerald-900/30 bg-black border border-teal-500/30',
         titleClass: 'text-teal-300',
         valuePrefix: '活跃 ',
-        delay: 2.0,
       },
       {
         key: 'checkInKing',
         icon: '📅',
         title: '打卡王',
-        containerClass: 'bg-gradient-to-br from-slate-900/30 to-cyan-900/30 backdrop-blur-md border border-cyan-500/30',
+        containerClass: 'bg-gradient-to-br from-slate-900/30 to-cyan-900/30 bg-black border border-cyan-500/30',
         titleClass: 'text-cyan-300',
         valuePrefix: '最长连击 ',
-        delay: 2.1,
       },
       {
         key: 'featuredMessageKing',
         icon: '⭐',
         title: '精华达人',
-        containerClass: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/30 backdrop-blur-md border border-yellow-500/30',
+        containerClass: 'bg-gradient-to-br from-yellow-900/30 to-amber-900/30 bg-black border border-yellow-500/30',
         titleClass: 'text-yellow-300',
         valuePrefix: '精华 ',
-        delay: 2.2,
       },
       {
         key: 'repeatParrot',
         icon: '🦜',
         title: '复读狂魔',
-        containerClass: 'bg-gradient-to-br from-slate-900/30 via-green-900/20 to-emerald-900/30 backdrop-blur-md border border-emerald-500/30',
+        containerClass: 'bg-gradient-to-br from-slate-900/30 via-green-900/20 to-emerald-900/30 bg-black border border-emerald-500/30',
         titleClass: 'text-emerald-300',
         valuePrefix: '累计 ',
-        delay: 2.25,
       },
       {
         key: 'rednoteScholar',
         icon: '📕',
         title: '红学家',
-        containerClass: 'bg-gradient-to-br from-red-900/30 via-pink-900/20 to-rose-900/30 backdrop-blur-md border border-red-500/30',
+        containerClass: 'bg-gradient-to-br from-red-900/30 via-pink-900/20 to-rose-900/30 bg-black border border-red-500/30',
         titleClass: 'text-red-300',
         valuePrefix: '',
-        delay: 2.3,
+      },
+      {
+        key: 'reactionMagnet',
+        icon: '💖',
+        title: '回应收割机',
+        containerClass: 'bg-gradient-to-br from-rose-900/30 to-orange-900/30 bg-black border border-rose-400/30',
+        titleClass: 'text-rose-300',
+        valuePrefix: '收到表情回应 ',
       },
     ];
 
   const items = awardConfigs
     .map((cfg) => {
-      const winners = normalizeWinners(hallOfFame[cfg.key]);
+      const winners = normalizeWinners(hallOfFame[cfg.key] ?? null);
       if (winners.length === 0) return null;
       return { cfg, winners };
     })
@@ -174,29 +167,28 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
   return (
     <section className="mt-16 pointer-events-auto">
       <motion.h2
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 1.1 }}
+        {...reveal}
         className="text-3xl font-bold mb-8 text-center"
       >
         <span aria-hidden="true" className="mr-2">🏆</span>
         <span className="text-transparent bg-clip-text bg-linear-to-r from-yellow-400 to-orange-500">名人堂</span>
       </motion.h2>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">
-        {items.map(({ cfg, winners }) => (
+      <div className="flex flex-wrap justify-center gap-4 max-w-5xl mx-auto">
+        {items.map(({ cfg, winners }, n) => (
           <motion.div
             key={cfg.key}
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ delay: cfg.delay }}
-            className={`${cfg.containerClass} rounded-xl p-6 text-center hover:scale-105 transition-transform`}
+            {...revealParts}
+            variants={inTurn}
+            custom={(n % 4) * 0.06}
+            className={`relative isolate w-full md:w-[calc((100%-1rem)/2)] lg:w-[calc((100%-3rem)/4)] ${cfg.containerClass} rounded-xl p-6 text-center hover:scale-105 transition-[scale]`}
           >
+            <Glass />
             <div className="text-4xl mb-3">{cfg.icon}</div>
             <div className={`text-lg font-bold mb-2 ${cfg.titleClass}`}>{cfg.title}</div>
 
             {winners.length === 1 ? (
-              <div className="flex flex-col items-center">
+              <motion.div variants={winner} custom={(n % 4) * 0.06} className="flex flex-col items-center">
                 <UserAvatar
                   userId={winners[0].userId}
                   nickname={winners[0].nickname}
@@ -206,9 +198,9 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
                 <div className="text-sm text-gray-400">
                   {cfg.valuePrefix ? `${cfg.valuePrefix}${winners[0].value}` : winners[0].value}
                 </div>
-              </div>
+              </motion.div>
             ) : (
-              <div className="mt-2 w-full flex justify-center">
+              <motion.div variants={winner} custom={(n % 4) * 0.06} className="mt-2 w-full flex justify-center">
                 <div className="flex flex-col gap-1 w-fit max-w-full">
                   {winners.map((winner) => (
                     <div key={winner.userId} className="flex items-center gap-3 py-1 text-left">
@@ -228,7 +220,7 @@ const AwardsSection: React.FC<AwardsSectionProps> = ({ hallOfFame }) => {
                     </div>
                   ))}
                 </div>
-              </div>
+              </motion.div>
             )}
           </motion.div>
         ))}

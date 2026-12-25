@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import type { MediaStats, UserMap } from '../../types/data';
 import UserAvatar from '../ui/UserAvatar';
+import Glass from './Glass';
+import { reveal, revealParts } from './reveal';
 
 interface MediaStatsSectionProps {
   mediaStats: MediaStats;
@@ -32,7 +34,8 @@ const RankingCard: React.FC<RankingCardProps> = ({ title, caption, theme, titleC
   const entries = tab ? tab.entries : single ?? [];
   if (entries.length === 0) return null;
   return (
-    <div className={`bg-linear-to-br ${theme} backdrop-blur-md border rounded-xl p-3`}>
+    <div className={`relative isolate bg-linear-to-br ${theme} bg-black border rounded-xl p-3`}>
+      <Glass />
       <div className={`flex items-center justify-between gap-2 ${caption ? 'mb-1' : 'mb-4'}`}>
         <h3 className={`text-lg font-bold ${titleColor} flex items-center gap-2`}>{title}</h3>
         {usable.length > 1 && (
@@ -125,9 +128,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
   return (
     <section className="mt-20 pointer-events-auto max-w-6xl mx-auto">
       <motion.h2
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 1.6 }}
+        {...reveal}
         className="text-3xl font-bold mb-8 text-center"
       >
         <span aria-hidden="true" className="mr-2">📱</span>
@@ -136,42 +137,46 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
 
       {/* 全局统计卡片 */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 1.7 }}
+        {...reveal}
         className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-12"
       >
-        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+        <div className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center">
+          <Glass />
           <div className="text-3xl mb-2">🎤</div>
           <div className="text-2xl font-bold text-white">{global.voice_total}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">语音消息</div>
         </div>
         
-        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+        <div className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center">
+          <Glass />
           <div className="text-3xl mb-2">⏱️</div>
           <div className="text-2xl font-bold text-white">{formatDuration(global.voice_duration_total)}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">总时长</div>
         </div>
 
-        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+        <div className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center">
+          <Glass />
           <div className="text-3xl mb-2">🖼️</div>
           <div className="text-2xl font-bold text-white">{global.image_total}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">图片消息</div>
         </div>
         
-        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+        <div className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center">
+          <Glass />
           <div className="text-3xl mb-2">🔗</div>
           <div className="text-2xl font-bold text-white">{global.share_total}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">分享链接</div>
         </div>
         
-        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+        <div className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center">
+          <Glass />
           <div className="text-3xl mb-2">📦</div>
           <div className="text-2xl font-bold text-white">{global.file_total}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">文件传输</div>
         </div>
         
-        <div className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-4 text-center">
+        <div className="relative isolate bg-[#0d0d0d] border border-white/10 rounded-xl p-4 text-center">
+          <Glass />
           <div className="text-3xl mb-2">💾</div>
           <div className="text-2xl font-bold text-white">{formatFileSize(global.file_size_total)}</div>
           <div className="text-xs text-gray-500 uppercase tracking-wider">总大小</div>
@@ -181,13 +186,12 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
       {/* 分享平台分布 */}
       {platformEntries.length > 0 && (
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.8 }}
-          className="mb-12 bg-white/5 backdrop-blur-md border border-white/10 rounded-xl p-6"
+          {...reveal}
+          className="relative isolate mb-12 bg-[#0d0d0d] border border-white/10 rounded-xl p-6"
         >
+          <Glass />
           <h3 className="text-xl font-bold mb-6 text-center text-cyan-400">🎯 分享平台分布</h3>
-          <div className="space-y-3">
+          <motion.div {...revealParts} className="space-y-3">
             {platformEntries
               .sort((a, b) => b[1] - a[1])
               .map(([platform, count]) => {
@@ -197,9 +201,7 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                     <div className="w-24 text-sm text-gray-400">{platformNames[platform] || platform}</div>
                     <div className="flex-1 h-6 bg-white/10 rounded-full overflow-hidden">
                       <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${percentage}%` }}
-                        transition={{ delay: 1.9, duration: 0.5 }}
+                        variants={{ hidden: { width: 0 }, shown: { width: `${percentage}%`, transition: { delay: 0.1, duration: 0.5 } } }}
                         className="h-full bg-linear-to-r from-cyan-500 to-blue-600"
                       />
                     </div>
@@ -208,15 +210,13 @@ const MediaStatsSection: React.FC<MediaStatsSectionProps> = ({ mediaStats, users
                   </div>
                 );
               })}
-          </div>
+          </motion.div>
         </motion.div>
       )}
 
       {/* TOP 3 排行榜 */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 2.0 }}
+        {...reveal}
         className="grid md:grid-cols-2 gap-3"
       >
         <RankingCard

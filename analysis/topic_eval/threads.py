@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from analysis.pipeline.io import parse_ts
+from analysis.topic_eval.schema import INTEGER, TEXT, Schema, one_of, record, rows
 
 # A time line is printed whenever the chat was silent for this long.
 TIME_LINE_GAP_SECONDS = 5 * 60
@@ -97,6 +98,12 @@ SYSTEM_PROMPT_V2 = """\
 {{"threads": [{{"title": "标题", "summary": "摘要", "category": "游戏", "starter": "U3", "about": [], "context": [], "messages": [1, 2, 5]}}], "ungrouped": [3]}}""".format(
     categories="\n".join(f"  {name}：{covers}" for name, covers in CATEGORIES.items()))
 
+SCHEMA = record({"threads": rows(record({"title": TEXT, "summary": TEXT, "messages": rows(INTEGER)})),
+                 "ungrouped": rows(INTEGER)})
+SCHEMA_V2 = record({"threads": rows(record({
+    "title": TEXT, "summary": TEXT, "category": one_of(CATEGORIES), "starter": TEXT, "about": rows(TEXT),
+    "context": rows(INTEGER), "messages": rows(INTEGER)})), "ungrouped": rows(INTEGER)})
+
 _WEEKDAYS = "一二三四五六日"
 
 
@@ -117,6 +124,10 @@ class Split:
 
 def system_prompt(chunk: Dict[str, Any]) -> str:
     return SYSTEM_PROMPT_V2 if "context" in chunk else SYSTEM_PROMPT
+
+
+def answer_schema(chunk: Dict[str, Any]) -> Schema:
+    return SCHEMA_V2 if "context" in chunk else SCHEMA
 
 
 def _render(messages: List[Dict[str, Any]], prefix: str = "") -> List[str]:

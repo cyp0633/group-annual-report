@@ -120,7 +120,7 @@ class Chat:
     """The messages people sent, and what is needed to render them for a model."""
 
     messages: List[Dict[str, Any]]
-    speakers: Dict[int, str]  # QQ number -> alias, U1 sent the most messages
+    speakers: Dict[int, str]  # QQ number -> alias, see `give_aliases`
     nicknames: Dict[int, str]
     quotable: Dict[int, Dict[str, Any]]  # seq -> message, for seqs that were used only once
     captions: Dict[Tuple[int, int], List[str]]
@@ -140,22 +140,39 @@ class Chat:
 
     def speaker_table(self) -> Dict[str, Any]:
         """Maps the aliases back to people; it must stay local."""
-        return {alias: {"qq": qq, "nickname": self.nicknames[qq]} for qq, alias in self.speakers.items()}
+        return {alias: {"qq": qq, "nickname": self.nicknames.get(qq, "")} for qq, alias in self.speakers.items()}
 
 
-def load_chat(path: str, year: Optional[int]) -> Chat:
+def give_aliases(messages: List[Dict[str, Any]], known: Optional[Path] = None) -> Dict[int, str]:
+    """
+    {QQ number: alias}, U1 for whoever sent the most messages.
+
+    `known` is the speakers.json of an earlier run. Everybody in it keeps their alias and new
+    people get the next numbers: the aliases are in every request, so a changed rank would
+    make all saved answers useless.
+    """
+    out = {}
+    if known and known.exists():
+        out = {int(who["qq"]): alias for alias, who in json.loads(known.read_text(encoding="utf-8")).items()}
+    last = max((int(alias[1:]) for alias in out.values()), default=0)
+    ranked = [qq for qq, _ in Counter(int(m["sender_qq"]) for m in messages).most_common()]
+    out |= {qq: f"U{i}" for i, qq in enumerate((qq for qq in ranked if qq not in out), last + 1)}
+    return out
+
+
+def load_chat(path: str, year: Optional[int], known: Optional[Path] = None) -> Chat:
+    """`known` is a speakers.json whose aliases stay as they are."""
     _, messages = load_messages(path, year=year)
     # Keep what people sent; leave out system notices and whatever the sender took back.
     messages = [
         m for m in messages
         if m.get("sender_qq") and m.get("msg_type") != "system" and not is_withdrawn(m)
     ]
-    by_count = Counter(int(m["sender_qq"]) for m in messages).most_common()
     # A seq that was used twice cannot tell which message was quoted.
     seq_counts = Counter(m["seq"] for m in messages)
     return Chat(
         messages=messages,
-        speakers={qq: f"U{i}" for i, (qq, _) in enumerate(by_count, 1)},
+        speakers=give_aliases(messages, known),
         nicknames={int(m["sender_qq"]): m.get("sender_nickname", "") for m in messages},
         quotable={m["seq"]: m for m in messages if seq_counts[m["seq"]] == 1},
         captions=load_captions(path),

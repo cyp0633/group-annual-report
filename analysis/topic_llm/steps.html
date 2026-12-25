@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>逐步检查</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f0f11);--side:light-dark(#f5f5f2,#17171a);--line:light-dark(#dddcd6,#2c2c31);
+--text:light-dark(#3a3a38,#b9b6ad);--strong:light-dark(#111,#f2f0ea);--dim:light-dark(#6c6b66,#8b8880);--mark:light-dark(#9a4b00,#f0b35a);
+--add:light-dark(#0b6b3a,#6fcf97);--cut:light-dark(#b3261e,#f28b82);--note:light-dark(#fff6dc,#2b2413)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:grid;grid-template-columns:148px minmax(0,1fr);min-height:100vh}
+body.open{grid-template-columns:148px minmax(0,1fr) minmax(340px,30vw)}
+nav{background:var(--side);border-right:1px solid var(--line);position:sticky;top:0;height:100vh;overflow:auto;padding:10px 0}
+nav a{display:flex;justify-content:space-between;padding:5px 14px;color:inherit;text-decoration:none}
+nav a:hover{color:var(--strong)}nav a.on{color:var(--strong);font-weight:600;box-shadow:inset 3px 0 var(--mark)}
+nav a span{color:var(--mark)}nav hr{border:0;border-top:1px solid var(--line);margin:8px 0}
+main{padding:18px 24px 80px;min-width:0}
+h1{font-size:22px;line-height:1.3;margin:0 0 8px;color:var(--strong)}h2{font-size:16px;margin:26px 0 6px;color:var(--strong)}h3{font-size:14px;margin:12px 0 2px;color:var(--strong)}
+p{margin:2px 0}b{color:var(--strong);font-weight:700}b.name{font-weight:500}b b.name{font-weight:inherit}small,.dim{color:var(--dim);font-size:12.5px}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:1px 14px;margin:0 0 10px}dt{color:var(--dim)}dd{margin:0}
+.state{color:var(--mark)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 inherit;background:var(--side);padding:12px;margin:6px 0}
+summary{cursor:pointer}summary:hover{color:var(--strong)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+input,select,textarea,button{font:inherit;color:var(--strong);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px 8px;max-width:100%}
+button{cursor:pointer}button:hover{border-color:var(--dim)}button.on{border-color:var(--mark);color:var(--mark)}
+button.link{border:0;padding:0;background:none;color:var(--dim);text-decoration:underline;text-underline-offset:3px;font-size:12.5px}button.link:hover{color:var(--strong)}
+:focus-visible{outline:2px solid var(--mark);outline-offset:1px}
+.item{border-top:1px solid var(--line);padding:9px 0}
+.item>details>summary{list-style:none}.item>details>summary::-webkit-details-marker{display:none}
+.item>details>summary::before{content:"▸";color:var(--dim);display:inline-block;width:14px}.item>details[open]>summary::before{content:"▾"}
+.item,.rows{max-width:1040px}
+.rows{margin:6px 0 6px 14px}
+.row{display:grid;grid-template-columns:44px minmax(0,1fr);gap:0 8px;padding:2px 4px;cursor:pointer;border-radius:3px}.row:hover,.row.on{background:var(--side)}
+.row time{color:var(--dim);font-variant-numeric:tabular-nums}
+.tag{font-size:12.5px;color:var(--dim)}.add{color:var(--add)}.cut{color:var(--cut)}.mark{color:var(--mark)}
+del{color:var(--cut)}ins{color:var(--add);text-decoration:none}
+.note textarea{width:100%;min-height:56px;background:var(--note);display:block;margin:4px 0;resize:vertical}
+.split{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:start}
+.threads{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
+.thread{padding:4px 6px;cursor:pointer;border-left:3px solid var(--c,var(--line));margin-bottom:4px}.thread:hover,.thread.on{background:var(--side)}
+.msg{display:grid;grid-template-columns:38px 30px minmax(0,1fr);gap:0 8px;border-left:3px solid var(--c,transparent);padding:1px 6px;overflow-wrap:anywhere}
+.msg time,.msg i{color:var(--dim);font-style:normal;font-variant-numeric:tabular-nums;font-size:12.5px}.msg i{cursor:pointer}
+.picked .msg:not(.on){opacity:.28}
+.talk p{margin:3px 0;overflow-wrap:anywhere}.talk time{color:var(--dim);font-size:12.5px;margin-right:6px}
+.quote{color:var(--dim);border-left:2px solid var(--line);padding-left:8px;display:block}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:3px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--dim);font-weight:400}td:first-child,th:first-child{text-align:left}.wide{overflow-x:auto}
+.words span{display:inline-block;margin:0 12px 2px 0}
+aside{display:none;border-left:1px solid var(--line);position:sticky;top:0;height:100vh;overflow:auto;padding:14px 18px 60px}
+body.open aside{display:block}aside .close{float:right}
+aside ul{margin:4px 0;padding-left:18px}
+@media(max-width:900px){body,body.open{display:block}nav{position:sticky;height:auto;display:flex;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:0;z-index:2}
+nav a{white-space:nowrap;padding:9px 11px;gap:5px}nav a.on{box-shadow:inset 0 -3px var(--mark)}nav hr{display:none}main{padding:14px 14px 80px}
+.split{display:block}.threads{position:static;max-height:42vh;margin-bottom:12px}body.open aside{position:fixed;inset:0;height:auto;background:var(--bg);z-index:3}
+.rows{margin-left:0}}
+</style>
+<nav aria-label="步骤"></nav><main></main><aside aria-label="片段"></aside>
+<script>
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)]
+const nav = $('nav'), main = $('main'), side = $('aside')
+let D, saved = {}, notes = {}, open = null, view = {}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]))
+// Texts call the members U1, U2, …, the texts of the pages {{QQ number}}
+const T = s => esc(s).replace(/U\d+(?!\d)/g, a => D.names[a] ? `<b class=name>${esc(D.names[a])}</b>` : a).replace(/\{\{(\d+)\}\}/g, (a, q) => D.qq[q] ? `<b class=name>${esc(D.qq[q])}</b>` : a)
+const plain = s => String(s ?? '').replace(/U\d+(?!\d)/g, a => D.names[a] || a)
+const people = list => (list || []).map(a => T(a)).join('、')
+const day = n => D.instances[n - 1].start.slice(5, 10)
+const all = s => [...s.instances, ...(s.children || []).flatMap(c => c.instances)]
+const byTime = ids => [...ids].sort((a, b) => D.instances[a - 1].start < D.instances[b - 1].start ? -1 : 1)
+const hues = ['#d9822b', '#3b8ed0', '#4fa36a', '#b565c9', '#c9524a', '#2fa5a0', '#9a8b2e', '#7a78d6']
+
+const row = (n, tag = '') => {
+  const i = D.instances[n - 1], own = notes[`${step()}:${n}`]
+  return `<div class="row${open === n ? ' on' : ''}" data-n="${n}" tabindex="0" role="button"><time>${day(n)}</time><div>${tag} <b>${T(i.title)}</b> ${T(i.summary)}${own ? `<div class=mark>${esc(own.text)}</div>` : ''}</div></div>`
+}
+const rows = (ids, tag = () => '') => `<div class=rows>${byTime(ids).map(n => row(n, tag(n))).join('')}</div>`
+const note = (key, label) => `<div class=note data-key="${esc(key)}" data-label="${esc(plain(label))}">${notes[key]
+  ? `<textarea aria-label="问题">${esc(notes[key].text)}</textarea>` : '<button class=link data-write>记一条</button>'}</div>`
+const head = s => `${T(s.title)}</b> <span class=tag>${esc(s.kind || '')} ${people(s.about)}</span>`
+// The body of an item is only built when it is opened
+const bodies = new Map()
+const item = (key, title, summary, body) => bodies.set(key, body) && `<div class=item data-find="${esc(plain(title + summary)).toLowerCase()}"><details><summary><b>${title}<br>${summary}</summary><div data-body="${esc(key)}"></div></details>${note(key, title.replace(/<[^>]*>/g, ''))}</div>`
+const search = '<input type=search placeholder="搜索" aria-label="搜索" data-search>'
+const pick = (name, options, value) => `<select data-pick="${name}" aria-label="选择">${options.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(plain(t))}</option>`).join('')}</select>`
+const move = name => `<button data-move="-1" data-of="${name}">上一个</button><button data-move="1" data-of="${name}">下一个</button>`
+
+function diff(a, b) {
+  const n = a.length, m = b.length, L = Array.from({length: n + 1}, () => new Uint16Array(m + 1))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+  const out = []; let i = 0, j = 0
+  const put = (k, c) => out.length && out.at(-1)[0] === k ? out.at(-1)[1] += c : out.push([k, c])
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { put('', a[i]); i++; j++ }
+    else if (j >= m || i < n && L[i + 1][j] >= L[i][j + 1]) put('del', a[i++])
+    else put('ins', b[j++])
+  }
+  return out.map(([k, s]) => k ? `<${k}>${T(s)}</${k}>` : T(s)).join('')
+}
+
+const V = {
+  stats() {
+    const S = D.stats, name = q => `<b>${esc(D.qq[q] || q)}</b>`
+    const cols = [['messages', '消息'], ['words', '平均字数'], ['days', '活跃天数'], ['streak', '最长连续'], ['images', '图片'], ['voices', '语音'], ['repeats', '复读'], ['withdrawn', '撤回'], ['questions', '问号 %'], ['reply', '回复秒数'], ['chronotype', '作息']]
+    const month = view.month ??= Object.keys(S.months).at(-1), who = view.who ??= Object.keys(S.words)[0]
+    const words = list => `<p class=words>${list.map(([t, c]) => `<span><b>${esc(t)}</b> ${c}</span>`).join('')}</p>`
+    const awards = Object.entries(S.awards).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${[v].flat().filter(Boolean).map(a => `<b>${esc(a.nickname)}</b> ${esc(a.value)}`).join('；')}</dd>`).join('')
+    return `<h2>每人</h2><div class=wide><table><tr><th>群友</th>${cols.map(c => `<th>${c[1]}</th>`).join('')}</tr>${S.members.map(m => `<tr><td>${name(m.qq)}</td>${cols.map(c => `<td>${esc(m[c[0]] ?? '')}</td>`).join('')}</tr>`).join('')}</table></div>${note('stats:members', '每人的数字')}
+      <h2>奖项</h2><dl>${awards}</dl>${note('stats:awards', '奖项')}
+      <h2>每月词云</h2><div class=bar>${pick('month', Object.keys(S.months).map(m => [m, m]), month)}</div>${words(S.months[month])}${note('stats:' + month, month + ' 词云')}
+      <h2>个人词云</h2><div class=bar>${pick('who', Object.keys(S.words).map(q => [q, D.qq[q] || q]), who)}</div>${words(S.words[who])}${note('stats:' + who, (D.qq[who] || who) + ' 的词云')}`
+  },
+  split() {
+    const i = +(view.chunk ??= 0)
+    fetch('/chunk?n=' + i).then(r => r.json()).then(c => {
+      if (step() !== 'split' || +view.chunk !== i) return
+      const color = k => k == null ? '' : `style="--c:${hues[k % 8]}"`
+      $('#chunk').innerHTML = `<div class=msgs>${c.messages.map(m => `<div class=msg data-t="${m.thread ?? ''}" ${color(m.thread)}><time>${m.time.slice(11, 16)}</time><i data-thread="${m.thread ?? ''}">${m.thread == null ? '–' : m.thread + 1}</i><div><b>${esc(D.names[m.who] || m.who)}</b>${m.reply ? ` <span class=tag>↩${esc(D.names[c.messages[m.reply - 1]?.who] || '')}</span>` : ''} ${T(m.text)}</div></div>`).join('')}</div>
+        <div class=threads>${c.threads.map((t, k) => `<div class=thread data-thread="${k}" tabindex="0" role="button" ${color(k)}><small>${k + 1}　${esc(t.category)}　${t.size} 条${t.starter ? '　' + people([t.starter]) + ' 发起' : ''}${t.about.length ? '　主角 ' + people(t.about) : ''}${t.continues ? '　<span class=mark>接上一段</span>' : ''}</small><div><b>${T(t.title)}</b> ${T(t.summary)}</div>${t.n ? `<button class=link data-n="${t.n}">片段详情</button>` : ''}</div>`).join('')}</div>`
+    })
+    return `<div class=bar>${pick('chunk', D.chunks.map((c, k) => [k, `${c.start.slice(5, 16)} 至 ${c.end.slice(5, 16)}`]), i)}${move('chunk')}</div>${note('split:' + i, D.chunks[i].start.slice(5, 16) + ' 开始的一段')}<div id=chunk class=split></div>`
+  },
+  sort() {
+    const g = D.sort[+(view.heap ??= 0)]
+    return `<div class=bar>${pick('heap', D.sort.map((g, k) => [k, `${plain(g.name)}（${g.size} 个片段，${g.stories.length} 条）`]), view.heap)}${move('heap')}</div>${note('sort:' + g.name, g.name)}` +
+      g.stories.map(s => item(`sort:${g.name}:${s.title}`, head(s), `${T(s.summary)}<br><small>${s.votes.length} 个片段</small>`, () => voted(s))).join('')
+  },
+  join: () => D.join.map(s => item('join:' + s.title, head(s), `${s.from.length ? '合并自：' + s.from.map(T).join('；') : ''}${s.from.length && s.parts.length ? '<br>' : ''}${s.parts.length ? '并进来：' + s.parts.map(T).join('；') : ''}<br><small>${s.votes.length} 个片段${s.added.length ? `，<span class=add>补漏 ${s.added.length}</span>` : ''}</small>`, () => {
+    const added = new Set(s.added)
+    return (added.size ? `<h3>补进来的</h3>${rows(s.added)}<h3>原有的</h3>` : '') + rows(s.votes.map(v => v[0]).filter(n => !added.has(n)))
+  })).join(''),
+  write: () => `<div class=bar>${search}</div>` + D.write.map(s => item('write:' + s.id, head(s), `${T(s.summary)}<br><small>${all(s).length} 个片段</small>`, () => parts(s))).join(''),
+  level() {
+    const want = view.level ??= '不公开的', all = Object.entries(D.levels), kinds = [...new Set(all.map(([, l]) => l.level))]
+    const list = all.filter(([, l]) => want === '全部' || (want === '不公开的' ? l.level !== '公开' : l.level === want))
+    return `<div class=bar>${pick('level', ['不公开的', '全部', ...kinds].map(k => [k, `${k}（${k === '全部' ? all.length : k === '不公开的' ? all.filter(([, l]) => l.level !== '公开').length : all.filter(([, l]) => l.level === k).length}）`]), want)}${search}</div>` +
+      byTime(list.map(([n]) => +n)).map(n => `<div class=item data-find="${esc(plain(D.instances[n - 1].title + D.instances[n - 1].summary)).toLowerCase()}">${row(n, `<span class="${{公开: 'add', 淡化: 'mark'}[D.levels[n].level] || 'cut'}">${D.levels[n].level}</span> <span class=tag>${T(D.levels[n].reason)}</span>`)}</div>`).join('')
+  },
+  soften: () => `<div class=bar>${search}</div>` + byTime(Object.keys(D.levels).filter(n => D.levels[n].new).map(Number)).map(n => {
+    const l = D.levels[n], i = D.instances[n - 1]
+    return `<div class=item data-find="${esc(plain(i.title + i.summary)).toLowerCase()}"><small>${day(n)}　${l.level}　${T(l.reason)}　<button class=link data-n="${n}">片段详情</button></small><p><b>${diff(i.title, l.new.title)}</b></p><p>${diff(i.summary, l.new.summary)}</p>${l.new.hidden?.length ? `<p><small>拿掉的：${l.new.hidden.map(T).join('；')}</small></p>` : ''}${note('soften:' + n, i.title)}</div>`
+  }).join(''),
+  month() {
+    const month = view.at ??= Object.keys(D.months)[0], m = D.months[month]
+    const titles = Object.fromEntries((D.write || []).map(s => [s.id, s.title]))
+    return `<div class=bar>${pick('at', Object.keys(D.months).map(k => [k, k]), month)}${move('at')}</div><p><b>${T(m.overview.text)}</b></p>${note(`month:${month}`, month + ' 月首和整体')}` +
+      ['重点', '次要', '其余'].map(t => [t, m.items.filter(i => i.tier === t)]).filter(([, l]) => l.length).map(([t, l]) => `<h2>${t}（${l.length}）</h2>` +
+        l.map(i => item(`month:${month}:${i.id || 'n' + i.from[0]}`, `${T(i.title)}</b> <span class=tag>${i.id ? T(titles[i.id] || i.id) : '零散'}</span>`, T(i.summary), () => rows(i.from.filter(Number.isInteger)))).join('')).join('')
+  },
+  replay: () => D.replays.map(r => {
+    const i = D.instances[r.n - 1]
+    return `<div class=item><small>${day(r.n)}　<button class=link data-n="${r.n}">全部原文</button></small><p><b>${T(i.title)}</b> ${T(i.summary)}</p><div class="rows talk">${r.lines.map(l =>
+      `<p><time>${l.time.slice(11, 16)}</time><b>${esc(l.name)}</b> ${l.quote ? `<span class=quote>${esc(l.quote.name)}：${esc(l.quote.text)}</span>` : ''}${esc(l.text)}${l.image ? ` <span class=dim>［图：${esc(l.image)}］</span>` : ''}${l.echo ? ` <span class=dim>另有 ${l.echo.map(e => esc(e.name)).join('、')} 跟着说</span>` : ''}</p>`).join('')}</div>${note('replay:' + r.n, i.title)}</div>`
+  }).join(''),
+  fit() {
+    const styles = Object.keys(D.verdicts.find(v => v.fit).fit.scores)
+    return `<div class=wide><table><tr><th>群友</th>${styles.map(s => `<th>${s}</th>`).join('')}<th>写的是</th></tr>${D.verdicts.map(v => `<tr><td>${T(v.who)}</td>${styles.map(s => `<td>${s === v.style ? `<b>${v.fit?.scores[s] ?? ''}</b>` : v.fit?.scores[s] ?? ''}</td>`).join('')}<td>${v.style}</td></tr>`).join('')}</table></div>` +
+      D.verdicts.map(v => `<div class=item><p>${T(v.who)}　${T(v.fit?.why)}</p>${note('fit:' + v.who, v.who + ' 的体裁')}</div>`).join('')
+  },
+  verdict() {
+    const v = D.verdicts.find(x => x.who === view.member) || D.verdicts[0], {cover_title, cover_intro, scene, ...rest} = v.text
+    view.member = v.who
+    const names = {summary: '总评', achievements: '成绩', problems: '问题', measures: '整改', conclusion: '结论', opening: '开头', paragraphs: '正文', comment: '评语', notes: '注', title: '题', lines: '诗', quotes: '原话', definition: '释义', senses: '义项'}
+    const entry = e => typeof e === 'string' ? T(e) : Object.entries(e).map(([k, x]) => k === 'month' ? `${x} 月` : k === 'line' ? `第 ${x} 句` : T(x)).join('　')
+    return `<div class=bar>${pick('member', D.verdicts.map(x => [x.who, `${x.who}（${x.style}）`]), v.who)}${move('member')}</div>
+      <h2>扉页</h2><p><b>${T(cover_title)}</b></p><p>${T(cover_intro)}</p>${note(`verdict:${v.who}:cover`, v.who + ' 的扉页')}
+      <h2>${esc(v.style)}</h2><dl>${Object.entries(rest).map(([k, x]) => `<dt>${names[k] || esc(k)}</dt><dd>${[x].flat().map(e => `<p>${entry(e)}</p>`).join('')}</dd>`).join('')}</dl>${note(`verdict:${v.who}`, v.who + ' 的判词')}
+      <h2>画面</h2><p>${T(scene)}</p>${note(`verdict:${v.who}:scene`, v.who + ' 的插画')}
+      <h2>给模型看的材料</h2><pre>${T(v.material)}</pre>`
+  },
+  notes() {
+    const list = Object.entries(notes).sort((a, b) => D.steps.findIndex(s => a[0].startsWith(s.id + ':')) - D.steps.findIndex(s => b[0].startsWith(s.id + ':')))
+    return list.length ? list.map(([k, n]) => `<div class=item><p><a class=mark href="${esc(n.at)}">${esc(D.steps.find(s => k.startsWith(s.id + ':'))?.name || '')}</a>　<b>${esc(n.label)}</b></p>${note(k, n.label)}</div>`).join('') : '<p>还没有记下问题。</p>'
+  },
+  decide() {
+    const groups = Object.groupBy(saved.questions || [], q => q.group)
+    return Object.entries(groups).map(([g, list]) => `<h2>${esc(g)}</h2>${list.map(q => `<div class=item><p><b>${esc(q.title)}</b></p><p>${esc(q.detail)}</p><div class=bar role=group>${q.choices.map(c => `<button data-question="${esc(q.id)}" data-choice="${esc(c)}" aria-pressed="${q.choice === c}" class="${q.choice === c ? 'on' : ''}">${esc(c)}</button>`).join('')}</div>${note('decide:' + q.id, q.title)}</div>`).join('')}`).join('')
+  }
+}
+const voted = s => { const v = Object.fromEntries(s.votes); return rows(Object.keys(v).map(Number), n => `<span class="${v[n] > 1 ? 'tag' : 'mark'}">${v[n]} 票</span>`) }
+const parts = s => s.children.map(c => `<h3>${T(c.title)}</h3><p>${T(c.summary)}</p>${rows(c.instances)}`).join('') +
+  (s.instances.length ? (s.children.length ? '<h3>不在子线里的</h3>' : '') + rows(s.instances) : '')
+const step = () => decodeURIComponent(location.hash.slice(1).split('/')[0]) || D.steps[0].id
+function render(top) {
+  const id = step(), s = D.steps.find(x => x.id === id), y = scrollY
+  const count = k => Object.keys(notes).filter(x => x.startsWith(k + ':')).length || ''
+  const todo = (saved.questions || []).filter(q => !q.choice).length
+  nav.innerHTML = D.steps.map(x => `<a href="#${x.id}" class="${x.id === id ? 'on' : ''}">${x.name}<span>${count(x.id)}</span></a>`).join('') +
+    `<hr><a href="#notes" class="${id === 'notes' ? 'on' : ''}">问题<span>${Object.keys(notes).length || ''}</span></a>` + (saved.questions ? `<a href="#decide" class="${id === 'decide' ? 'on' : ''}">待确认<span>${todo || ''}</span></a>` : '')
+  const on = $('.on', nav); if (on) nav.scrollLeft = on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2
+  const u = s?.usage
+  const facts = s ? `<dl>${Object.entries({...s.facts, ...(s.model ? {模型: s.model} : {}), ...(u ? {用量: `${u.requests} 次请求，${u.input.toLocaleString()} 输入 + ${u.output.toLocaleString()} 输出 token，¥${u.cost}`} : {})}).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''
+  bodies.clear()
+  main.innerHTML = `<h1>${s ? s.name : id === 'notes' ? '记下的问题' : '待确认'}</h1>${s?.state ? `<p class=state>${esc(s.state)}</p>` : ''}${facts}${s?.prompt ? `<details><summary>提示词</summary><pre>${esc(s.prompt)}</pre>${note(id + ':prompt', '提示词')}</details>` : ''}${(V[id] || V.notes)()}`
+  scrollTo(0, top ? 0 : y)
+}
+
+main.addEventListener('toggle', e => { const b = $(':scope > [data-body]', e.target); if (b && e.target.open && !b.innerHTML) b.innerHTML = bodies.get(b.dataset.body)() }, true)
+
+async function show(n) {
+  open = n
+  const i = D.instances[n - 1], id = step(), l = D.levels?.[n], trail = []
+  const has = s => all(s).includes(n)
+  D.sort?.forEach(g => g.stories.forEach(s => s.votes.forEach(([m, v]) => m === n && trail.push(`<li>整理：${T(s.title)}，${v} 票</li>`))))
+  D.join?.forEach(s => s.added.includes(n) && trail.push(`<li>补漏：${T(s.title)}</li>`))
+  D.write?.forEach(s => { if (has(s)) { const c = s.children.find(c => c.instances.includes(n)); trail.push(`<li>成文：${T(s.title)}${c ? '，' + T(c.title) : ''}</li>`) } })
+  if (l) trail.push(`<li>定级：${l.level} ${T(l.reason)}</li>`)
+  if (l?.new) trail.push(`<li>改写：${T(l.new.title)}。${T(l.new.summary)}</li>`)
+  Object.entries(D.months || {}).forEach(([m, v]) => v.items.forEach(x => x.from.includes(n) && trail.push(`<li>${m}：${T(x.title)}（${x.tier}）</li>`)))
+  if (D.replays?.some(r => r.n === n)) trail.push('<li>原话：选中</li>')
+  side.innerHTML = `<button class=close>关闭</button><small>片段 ${n}　${i.start.slice(5, 16)} 至 ${i.end.slice(5, 16)}　${esc(i.category)}</small><h2 style="margin-top:4px">${T(i.title)}</h2><p>${T(i.summary)}</p>
+    <p><small>${i.starter ? people([i.starter]) + ' 发起　' : ''}${i.about.length ? '主角 ' + people(i.about) + '　' : ''}${Object.entries(i.speakers).slice(0, 8).map(([a, c]) => `${T(a)} ${c}`).join('、')}</small></p>
+    ${note(`${id}:${n}`, i.title)}${trail.length ? `<h3>去向</h3><ul>${trail.join('')}</ul>` : ''}<h3>原文</h3><div class=talk></div>`
+  document.body.classList.add('open'); side.scrollTop = 0
+  $$('.row.on').forEach(r => r.classList.remove('on')); $$(`.row[data-n="${n}"]`).forEach(r => r.classList.add('on'))
+  const lines = await (await fetch('/messages?n=' + n)).json()
+  if (open === n) $('.talk', side).innerHTML = lines.map(m => `<p><time>${m.time.slice(5, 16)}</time><b>${esc(D.names[m.who] || m.who)}</b> ${T(m.text)}</p>`).join('')
+}
+function shut() { open = null; document.body.classList.remove('open'); $$('.row.on').forEach(r => r.classList.remove('on')) }
+
+const post = body => fetch('/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}).then(r => { if (!r.ok) throw 0 }).catch(() => alert('没有保存成功，检查一下本地服务还在不在运行'))
+const timers = {}
+document.addEventListener('input', e => {
+  const box = e.target.closest('.note')
+  if (box) {
+    const {key, label} = box.dataset, text = e.target.value.trim()
+    if (text) notes[key] = {text, label, at: notes[key]?.at || location.hash || '#' + step(), time: new Date().toISOString()}; else delete notes[key]
+    clearTimeout(timers[key]); timers[key] = setTimeout(() => post({key, note: notes[key] || null}), 300)
+  }
+  if (e.target.matches('[data-search]')) { const q = e.target.value.trim().toLowerCase(); $$('[data-find]', main).forEach(x => x.hidden = !x.dataset.find.includes(q)) }
+})
+const choose = (name, value) => { view[name] = value; history.replaceState(null, '', `#${step()}/${name}=${encodeURIComponent(value)}`); render() }
+document.addEventListener('change', e => { if (e.target.dataset.pick) choose(e.target.dataset.pick, e.target.value) })
+document.addEventListener('click', e => {
+  const t = e.target, at = s => t.closest(s)
+  if (at('[data-write]')) { const box = at('.note'); box.innerHTML = '<textarea aria-label="问题" placeholder="哪里不对，想要什么样"></textarea>'; return $('textarea', box).focus() }
+  if (at('.note')) return
+  if (at('.close')) return shut()
+  if (at('[data-move]')) { const s = $(`select[data-pick="${at('[data-move]').dataset.of}"]`), o = s.options[s.selectedIndex + +at('[data-move]').dataset.move]; if (o) choose(s.dataset.pick, o.value); return }
+  if (at('[data-choice]')) { const {question, choice} = at('[data-choice]').dataset, q = saved.questions.find(q => q.id === question); q.choice = q.choice === choice ? null : choice; post({question, choice: q.choice}); return render() }
+  if (at('[data-n]')) return show(+at('[data-n]').dataset.n)
+  if (at('[data-thread]')) {
+    const k = at('[data-thread]').dataset.thread, box = $('#chunk'), again = view.thread === k && box.classList.contains('picked')
+    view.thread = k; box.classList.toggle('picked', !again && k !== '')
+    $$('.msg', box).forEach(m => m.classList.toggle('on', m.dataset.t === k)); $$('.thread', box).forEach(x => x.classList.toggle('on', !again && x.dataset.thread === k))
+    if (!again && k !== '') (at('.thread') ? $('.msg.on', box) : $('.thread.on', box))?.scrollIntoView({block: 'center'})
+  }
+})
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') shut()
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button]')) { e.preventDefault(); e.target.click() }
+})
+function restore() { const [, rest] = location.hash.split('/'); if (rest) { const [k, v] = rest.split('='); view[k] = decodeURIComponent(v) } }
+addEventListener('hashchange', () => { restore(); render(true) })
+Promise.all(['/data', '/notes'].map(u => fetch(u).then(r => r.json()))).then(([d, n]) => { D = d; saved = n; notes = n.notes || {}; restore(); render(true) })
+</script>
+</html>

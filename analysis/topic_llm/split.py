@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 
 """
-Split a whole year of chat into conversations, one chunk of 150-300 messages at a time.
+Split a whole year of chat into conversations, one chunk of up to 1000 messages at a time.
 
     uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --dry-run
-    uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --model qwen3.8-flash
+    uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026
 
 The chunks, the prompt and the request are the ones scored in analysis/topic_eval, and the
 models and API keys come from its models.toml and keys.toml. This sends the chat text of
@@ -16,14 +16,14 @@ chunk is sent once more in the same run and again in the next one. A chunk the p
 moderation rejected is not sent again; --fallback names a second model for it and for
 anything else the first model could not do.
 
-Output, in analysis/out_topic_llm/ unless --out says otherwise:
+Output, in analysis/out_topic_llm_<year>/ unless --out says otherwise:
     chunks.json     the chunks as sent
     speakers.json   aliases -> QQ number and nickname; stays local
     runs/<model>/<chunk>.json
     threads.json    every conversation in time order: title, summary, time span, speakers,
                     the seqs of its messages, and their ids in the chunk
     instances.json  the same, with conversations that go on into the next chunk joined;
-                    only differs from threads.json with --context
+                    the same as threads.json with --context 0
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from analysis.pipeline.io import ensure_dir, write_json
 from analysis.topic_eval.dataset import build_chunk, load_chat
 from analysis.topic_eval.run import (
-    DEFAULT_CONFIG, load_keys, load_models, load_result, missing_keys, result_path, run_model,
+    DEFAULT_CONFIG, load_keys, load_models, load_result, missing_keys, result_path, run_model, usage_cost,
 )
 from analysis.topic_eval.threads import parse_split, prompt_hash
 
@@ -190,9 +190,7 @@ def print_usage(models: Dict[str, Dict[str, Any]], names: List[str], chunks: Lis
         if not results:
             continue
         model = models[name]
-        tokens_in = sum(r["input_tokens"] for r in results)
-        tokens_out = sum(r["output_tokens"] for r in results)
-        cost = (tokens_in * model.get("price_input", 0) + tokens_out * model.get("price_output", 0)) / 1e6
+        tokens_in, _, tokens_out, cost = usage_cost(results, model)
         print(f"[{name}] {len(results)} answers, {tokens_in:,} input + {tokens_out:,} output tokens"
               + (f", about {model.get('currency', '')}{cost:.2f}" if "price_output" in model else ""))
 
@@ -201,28 +199,27 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Split a year of chat into conversations with an LLM")
     ap.add_argument("--input", required=True, help="Path to a ChatLab JSONL export or messages.json")
     ap.add_argument("--year", type=int, default=None, help="Only use messages sent in this year")
-    ap.add_argument("--model", help="Name from models.toml")
+    ap.add_argument("--model", default="mistral-5-flash", help="Name from models.toml")
     ap.add_argument("--fallback", help="Second model for the chunks the first one could not do")
     ap.add_argument("--workers", type=int, default=None, help="Parallel requests (default: from models.toml, else 4)")
     ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="Model configuration file")
-    ap.add_argument("--out", default=DEFAULT_OUT, help="Output directory")
-    ap.add_argument("--max-messages", type=int, default=300, help="Maximum messages per chunk")
+    ap.add_argument("--out", help=f"Output directory (default: {DEFAULT_OUT}_<year>)")
+    ap.add_argument("--max-messages", type=int, default=1000, help="Maximum messages per chunk")
     ap.add_argument("--limit", type=int, default=None, help="Only use the first N chunks (for a quick test)")
-    ap.add_argument("--context", type=int, default=None,
-                    help="Show this many earlier messages before each chunk (second prompt; 150 recommended)")
+    ap.add_argument("--context", type=int, default=150,
+                    help="Show this many earlier messages before each chunk; 0 for none, with the first prompt")
     ap.add_argument("--select", nargs="+", default=None, help="Only these chunk ids")
     ap.add_argument("--around", type=int, default=0,
                     help="With --select, also the N chunks before and after each selected one")
     ap.add_argument("--dry-run", action="store_true", help="Build the chunks and exit without sending")
     args = ap.parse_args()
+    args.out = args.out or (f"{DEFAULT_OUT}_{args.year}" if args.year else DEFAULT_OUT)
 
     models = load_models(args.config)
     names = [n for n in (args.model, args.fallback) if n]
     unknown = [n for n in names if n not in models]
     if unknown:
         raise SystemExit(f"Not in {args.config}: {', '.join(unknown)}")
-    if not args.dry_run and not args.model:
-        raise SystemExit("Choose a model with --model; `uv run -m analysis.topic_eval.run` lists them")
     keys_path = args.config.with_name("keys.toml")
     keys = load_keys(keys_path)
     missing = missing_keys([models[n] for n in names], keys)
@@ -230,12 +227,13 @@ def main() -> None:
         lines = "\n".join(f'  {provider} = "..."' for provider in sorted(missing))
         raise SystemExit(f"Add the missing API keys to {keys_path}:\n{lines}")
 
-    chat = load_chat(args.input, args.year)
-    chunks = [build_chunk(chat, start, end, args.context) for start, end in chat.ranges(args.max_messages)]
+    speakers = Path(args.out) / "speakers.json"
+    chat = load_chat(args.input, args.year, speakers)
+    chunks = [build_chunk(chat, start, end, args.context or None) for start, end in chat.ranges(args.max_messages)]
     ensure_dir(args.out)
     write_json(str(Path(args.out) / "chunks.json"), {"year": args.year, "max_messages": args.max_messages,
                                                      "chunks": chunks})
-    write_json(str(Path(args.out) / "speakers.json"), chat.speaker_table())
+    write_json(str(speakers), chat.speaker_table())
     if args.select:
         positions = {i for i, c in enumerate(chunks) if c["id"] in args.select}
         unknown = set(args.select) - {chunks[i]["id"] for i in positions}

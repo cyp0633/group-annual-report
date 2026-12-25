@@ -2,55 +2,47 @@
 # -*- coding: utf-8 -*-
 
 """
-Decide what the pages may show of the storylines, and write the texts for them.
+Two parts of `arrange`: what the pages may show of the conversations, and the months of the
+timeline.
 
-    uv run -m analysis.topic_llm.publish --dir analysis/out_topic_llm_2026 --storylines storylines_v3.json --model mistral-5-flash
-
-Three steps:
-  level    every instance gets a level (LEVELS): on the home page, on the home page without
-           details, only on the page of the person it is about, or nowhere
-  soften   every instance that is shown, but not as it is, gets its own title and summary: for
-           the home page, or for the page of the person if it is private
-  write    each storyline is written again, once for the home page and once for the page of
-           the person it is about
+  level    every instance gets a level (LEVELS): on the home page, on the home page with a
+           detail changed, only for the person it is about, or nowhere
+  soften   an instance that is shown with a detail changed gets its own title and summary
+  month    lays out each month of the timeline, one request per month: every storyline of the
+           month and the instances outside them that are worth a line, each with its text and a
+           tier (TIERS), the most important first, with a sentence or two about the whole group
+           for the head of the month
 
 The texts are written from the softened instances, so what was taken out cannot come back.
-Private instances are not in the request for the home page, nor are the draft titles, which
-may give them away. A storyline or
-sub-storyline with too few instances left is not on the home page. An instance without a
-usable level counts as private.
-
-Output: published<tag>.json, and review<tag>.html, which shows both texts next to the draft.
-With --select only those storylines are done. Titles and summaries are sent to the provider
-of the model, with aliases for the speakers.
+Instances with the two last levels are in no request after `level`, and on no page. An instance
+without a usable level counts as private.
 """
 
 from __future__ import annotations
 
-import argparse
-import html
-import json
-import re
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from analysis.pipeline.io import write_json
-from analysis.topic_eval.run import DEFAULT_CONFIG, load_keys, load_models, missing_keys
+from analysis.topic_eval.schema import INTEGER, TEXT, one_of, record, rows
 from analysis.topic_llm.storylines import (
-    DATA_NOTE, INSTANCE_FORMAT, MIN_INSTANCES, STYLE, Builder, Problems, all_ids, dicts, instance_line, style_problems,
-    text, usage_text)
+    DATA_NOTE, INSTANCE_FORMAT, STYLE, Builder, Problems, all_ids, dicts, instance_line, style_problems, text)
 
 LEVEL_BATCH = 50
 SOFTEN_BATCH = 40
+OVERVIEW_LENGTH, MAIN_LENGTH, LINE_LENGTH = 50, 80, 45  # characters of the texts of a month
+# A conversation this many members joined is a moment of the whole group. Counting people and
+# not messages keeps long talks between two or three out.
+HIGHLIGHT_PEOPLE = 11
+LOOSE = (5, 8)  # how many instances outside the storylines a month has
+KEY, SHOWN, FOLDED = "重点", "次要", "其余"
+TIERS = {KEY: (4, 6), SHOWN: (6, 10), FOLDED: (0, 1000)}  # and how many entries each tier has
 OPEN, SOFT, OWN, NEVER = "公开", "淡化", "仅本人", "不展示"
 
 LEVELS = {
-    OPEN: "照原样放上首页。大多数片段都是这一级：求职和工作的经过、出糗和自嘲、普通的吐槽、有点消极的讨论、拿导师或同事开的玩笑",
-    SOFT: "整件事可以放上首页，只是有个别数字或用词要改，比如体重、收入的具体数字，粗话、咒骂和发泄情绪的原词。吐槽本身不用改，改的是说得太冲的那个词",
-    OWN: "改几个字解决不了，因为整件事就是当事人的隐私，或者放上首页会让当事人难过。比如疾病的诊断、经期、亲密关系里的矛盾、精神上撑不住的时候",
-    NEVER: "伤害自己的念头或行为，当事人自己以后看到也会难受",
+    OPEN: "照原样放上首页。绝大多数片段都是这一级：求职和工作的经过，公司、学校里的传闻，恋爱的消息，平常的生病和看病，出糗和自嘲，吐槽，一时的崩溃，还有拿导师、同事和群友开的玩笑。话说得粗、玩笑开得重，也不影响",
+    SOFT: "整件事可以放上首页，只是有一两处要改：体重、体检指标、收入的具体数字，能找到本人的地址和号码，或者认真冲着某个人去的辱骂。平常的粗口不用改",
+    OWN: "改几个字解决不了，因为整件事当事人不会愿意当着所有朋友的面再提起，比如经期、亲密关系里的矛盾、严重的病情、长期的精神困扰",
+    NEVER: "当真伤害自己的念头或行为，当事人自己以后看到也会难受。玩笑里提到的不算",
 }
 
 LEVEL_PROMPT = f"""\
@@ -68,19 +60,20 @@ LEVEL_PROMPT = f"""\
 - 群友看到会难过、难堪。
 别的都不是理由：话题消极、牵涉到群外的人、内容琐碎、细节太多。详略由后面的步骤决定，不用你考虑。
 
-判断顺序：先假设可以公开；有上面的理由时，再看改掉个别数字或用词能不能解决，能就选"{SOFT}"，不要因为一个细节把整个片段收起来；不能才选"{OWN}"。当事人自己拿来开玩笑的事，一般就是不介意。
+判断顺序：先假设可以公开；有上面的理由时，再看改掉个别数字或用词能不能解决，能就选"{SOFT}"，不要因为一个细节把整个片段收起来；不能才选"{OWN}"。这些话本来就是在群里当着大家说的：当事人自己讲出来、大家一起聊一起笑的事，一般就是不介意。
 
 每个片段都要写，不能漏。理由不超过 15 个字，"{OPEN}"的理由写空字符串。
 只输出 JSON，格式如下：
-{{"levels": [[12, "{OPEN}", ""], [13, "{SOFT}", "体重数字"]]}}"""
+{{"levels": [{{"n": 12, "level": "{OPEN}", "reason": ""}}, {{"n": 13, "level": "{SOFT}", "reason": "体重数字"}}]}}"""
 
 TONE = """\
 这段文字会放进年度回顾，读者是当事人自己和朋友们。希望当事人读完觉得这一年被好好记住了，也看得到往前走的方向。
-- 判断办法：想象当着朋友们的面，把这句话念给当事人听。会让人难堪、难过，或者像在被数落，就写得概括一些，或者不写。
-- 写阶段和转折。一件糗事单独看是笑点，几次受挫排在一起就成了数落：被拒、挨批、熬夜、误事这类，整段（包括子线）合起来最多写一处，写成怎么走过来的。篇幅留给做成了什么、现在到了哪一步。
-- 只写真实发生的。没有好结果的，写还在往前走，不要编造成功，也不要喊口号、讲道理。
+- 好事坏事都可以写。变动、冲突、抱怨、受挫和出糗，都是这一年真实的一部分，当事人在群里怎么讲的，就平实地照着写，不用淡化，也不用跳过。
+- 只有两种内容要写得概括，或者不写：当事人的隐私，和当事人看到会难过的事。判断办法：想象当着朋友们的面念给当事人听，大家会一起笑、一起感慨的，就照常写。
+- 写阶段和转折。同一种受挫发生了很多次，就写成一个过程，挑最有代表性的一两次说，不要一次次列出来，那样像在数落。篇幅留给做成了什么、现在到了哪一步。
+- 只写真实发生的。还没有结果的，写到哪一步就停在哪一步，不要编造成功，不要替当事人把心情写好，也不要喊口号、讲道理。话是谁说的、感受是谁的，要对得上。
 - 有趣的、有画面感的细节最值得留下，大家一起开过的玩笑也可以写。
-- 体重这类身体数据和收入不写具体数字，用程度来说，或者不提。
+- 体重、体脂这类身体指标和收入，不写数字，也不写高低、超没超标，只写当事人为它做了什么。
 - 低落的情绪最多笼统地提一句，整段（包括子线）只提一次，用贴合这段经历的话来说；不引用原话，不写频率、场景和方式。
 - 没写出来的事，不要提示读者有所省略。
 - 不评价当事人，不引用骂人的话。"""
@@ -88,53 +81,76 @@ TONE = """\
 SOFTEN_PROMPT = f"""\
 一个 QQ 群的年度回顾里，点开一条时间线可以看到它的每个片段，各有标题和一句摘要。你负责改写不能照原样展示的片段。
 
-每行一个片段：级别 | {INSTANCE_FORMAT}
+每行一个片段：理由 | {INSTANCE_FORMAT}
 {DATA_NOTE}
 
-- "{SOFT}"的片段，改写后放在首页，全群都能看到。
-- "{OWN}"的片段，改写后只放在当事人的个人页。
+改写后放在首页，全群都能看到。理由是上一步写的，说的是这个片段哪里不能照原样展示。每个片段都要照理由改，改到当事人愿意当着所有朋友的面看到为止。
 
 改写的原则：
 - 只改需要改的那几个字，其余一字不动。经过、自嘲、玩笑和有趣的细节都留着。
 - 去掉一个数字时，看它所在的那半句还剩什么：能换成程度就换成程度，否则整个半句一起删掉，不要留下没有内容的空话。
 - 骂人的、情绪很重的原话，换成平实的转述，说清在抱怨什么就行。
 - 人名、外号和梗的名字照原样写，不要换成"导师""同事"这样的称呼。
-- "{OWN}"的片段点到为止，本人看得懂就行。
 - 不要提示读者有所省略。称呼群友只用代号，不要用"他""她"。
 
 hidden 列出你拿掉或概括了的信息，每项用几个字写出原来的具体内容；没有就写 []。
 每个片段都要写。只输出 JSON，格式如下：
 {{"texts": [{{"n": 12, "title": "标题", "summary": "一句话摘要", "hidden": ["原来的具体内容"]}}]}}"""
 
-WRITE_FORMAT = """\
-只输出 JSON，格式如下。n 是输入里的子线编号，没有子线就写 []。子线的标题不用重复主角的名字。如果一条子线只剩下说不出具体内容的话，就不写这条：
-{"title": "标题", "summary": "摘要，两三句", "children": [{"n": 1, "title": "子线标题", "summary": "一句话"}]}"""
+MONTH_PROMPT = f"""\
+一个 QQ 群的年度回顾，时间线是按月翻看的，全群都能看到。你负责编排其中一个月：决定哪些内容上版面、谁主谁次，并写出文字。
 
-HOME_PROMPT = f"""\
-你为一个 QQ 群的年度回顾首页写一条"主线"的标题和摘要。首页全群都能看到。
-
-输入是这条主线的种类、主角和片段，按时间排列，有的分成了几条子线。每行一个片段：{INSTANCE_FORMAT}
+输入有三部分：
+- 【写过的】前几个月已经登出的文字，写过的事不要再写。
+- 【主线】跨越多天、前后有关的事。每条先给编号、种类、主角、全年的标题和摘要，用来了解来龙去脉；这个月之后才发生的，不要提前写。下面是它在这个月的片段。
+- 【零散】不属于任何主线的片段。
+每行一个片段：{INSTANCE_FORMAT} | 参与人数和消息数
 {DATA_NOTE}
 
+要写的内容：
+- items：这个月的内容排成一个列表，从最重要的到最不重要的，主线和零散片段混着排。页面完全照你的顺序显示。
+  - 主线一条不漏，每条都写，只有一个片段的也写。
+  - 零散片段只挑值得单独一提的，{LOOSE[0]} 到 {LOOSE[1]} 个。种类尽量不同，大半个群都参加的（{HIGHLIGHT_PEOPLE} 人以上）优先。
+  - tier 是重要性的分级，只能从高到低往下排：
+    "{KEY}" {TIERS[KEY][0]} 到 {TIERS[KEY][1]} 条，在页面上占一大块。摘要一两句，不超过 {MAIN_LENGTH} 个字，挑一两件具体的事写。
+    "{SHOWN}" {TIERS[SHOWN][0]} 到 {TIERS[SHOWN][1]} 条，在页面上各占一行，打开就能看到。摘要一句，不超过 {LINE_LENGTH} 个字。大半个群都参加的，至少是这一级。
+    "{FOLDED}" 剩下的全部，也是各占一行，点开才看得到。摘要同样一句，不超过 {LINE_LENGTH} 个字。
+  - 标题直接写这个月发生的事，让人一看就知道是什么，不要照抄主线的名字。
+- overview：items 排好之后再写。放在月首的插画旁边，是全群翻到这个月时读到的第一段话，一两句，不超过 {OVERVIEW_LENGTH} 个字。
+  - 从"{KEY}"里挑一件事，最多两件，两件不要是同一个人的。判断办法：过几年随便问一个群友"那个月出了什么事"，会先想起哪一件。大家一起做的事、很多人跟着激动的事、某个人的人生大事，都是这样的；一个人的日常起居，写得再生动也只有本人记得，留在 items 里。
+  - 说话多的人片段自然多，不等于这个月是属于那个人的。【写过的】里只写了月份、没有编号的那几行，是前几个月的 overview，看一遍主角都是谁：已经写过的人，要有明显更重的事才再写；分量差不多，就写别人的事，或者大家的事。
+  - 写得有画面，没参加那次聊天的人也看得懂。直接写事，不要形容或总结这个月本身。
+
+怎么分主次：看这件事对当事人和全群的分量，有没有进展、转折或结果，有没有画面感，有多少人参加。片段多不等于重要，反复提起的小抱怨比不上一次转折。篇幅照顾到不同的人。
+材料写到哪一步，就写到哪一步，不要替它补上结果。两件事没有关系，就分开说，不要写成因果。
+
 {TONE}
+- 上面说的"整段"，在这里指这个月的全部文字。
 
 {STYLE}
 
-{WRITE_FORMAT}"""
+id 写主线编号，零散片段写它自己的编号。from 写出这段文字依据的片段编号，用到的都要列。材料太少时，条数可以不够。只输出 JSON，格式如下：
+{{"items": [{{"id": "S3", "tier": "{KEY}", "title": "标题", "summary": "一两句话", "from": [13, 15]}},
+  {{"id": "21", "tier": "{SHOWN}", "title": "标题", "summary": "一句话", "from": [21]}},
+  {{"id": "S8", "tier": "{FOLDED}", "title": "标题", "summary": "一句话", "from": [17]}}],
+ "overview": {{"text": "一两句话", "from": [12]}}}}"""
 
-OWN_PROMPT = f"""\
-你为一位群友的年度回顾个人页写一条"主线"的标题和摘要，主要给本人看。
+LEVEL_SCHEMA = record({"levels": rows(record({"n": INTEGER, "level": one_of(LEVELS), "reason": TEXT}))})
+SOFTEN_SCHEMA = record({"texts": rows(record({"n": INTEGER, "title": TEXT, "summary": TEXT, "hidden": rows(TEXT)}))})
+MONTH_SCHEMA = record({
+    # The items come first, so that the overview is picked from what they put on top
+    "items": rows(record({"id": TEXT, "tier": one_of(TIERS), "title": TEXT, "summary": TEXT, "from": rows(INTEGER)})),
+    "overview": record({"text": TEXT, "from": rows(INTEGER)})})
 
-输入是这条主线的种类、主角和片段，按时间排列，有的分成了几条子线。每行一个片段：{INSTANCE_FORMAT}
-{DATA_NOTE}
 
-写得让本人想得起是哪件事；私密的内容点到为止，本人看得懂就行。
-
-{TONE}
-
-{STYLE}
-
-{WRITE_FORMAT}"""
+def busiest_days(chunks: Dict[str, Any], instances: List[Dict[str, Any]]) -> List[str]:
+    """
+    The day each instance belongs to. A conversation can run for weeks before it takes off, so
+    this is the day with the most messages and not the first one.
+    """
+    day_of = {m["seq"]: str(m["time"])[:10] for c in chunks["chunks"] for m in c["messages"]}
+    counts = [Counter(day_of[s] for s in inst["messages"] if s in day_of) for inst in instances]
+    return [c.most_common(1)[0][0] if c else inst["start"][:10] for c, inst in zip(counts, instances)]
 
 
 class Publisher(Builder):
@@ -144,9 +160,9 @@ class Publisher(Builder):
 
         def read(batch: List[int], answer: Dict[str, Any]) -> Dict[int, Tuple[str, str]]:
             out = {}
-            for row in answer.get("levels") or []:
-                if isinstance(row, list) and len(row) >= 2 and str(row[1]) in LEVELS and str(row[0]).isdigit():
-                    out[int(row[0])] = (str(row[1]), str(row[2]) if len(row) > 2 else "")
+            for row in dicts(answer.get("levels")):
+                if text(row, "level") in LEVELS and str(row.get("n")).isdigit():
+                    out[int(row["n"])] = (text(row, "level"), text(row, "reason"))
             return {n: out[n] for n in batch if n in out}
 
         def problems(batch: List[int]) -> Problems:
@@ -156,15 +172,15 @@ class Publisher(Builder):
             return check
 
         answers = self.ask_all("level", LEVEL_PROMPT, [(f"{b[0]:05d}_{len(b)}", self.lines(b)) for b in batches],
-                               [problems(b) for b in batches])
+                               LEVEL_SCHEMA, [problems(b) for b in batches])
         out = {n: (OWN, "没有得到级别") for n in numbers}
         for batch, answer in zip(batches, answers):
             out.update(read(batch, answer))
         return out
 
     def soften(self, levels: Dict[int, Tuple[str, str]]) -> Dict[int, Dict[str, Any]]:
-        """Title, summary and what was taken out, for the instances that cannot be shown as they are."""
-        numbers = [n for n, (level, _) in sorted(levels.items()) if level in (SOFT, OWN)]
+        """Title, summary and what was taken out, for the instances that are shown with a detail changed."""
+        numbers = [n for n, (level, _) in sorted(levels.items()) if level == SOFT]
         batches = [numbers[i:i + SOFTEN_BATCH] for i in range(0, len(numbers), SOFTEN_BATCH)]
 
         def read(batch: List[int], answer: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
@@ -179,168 +195,142 @@ class Publisher(Builder):
             return check
 
         answers = self.ask_all("soften", SOFTEN_PROMPT, [
-            (f"{b[0]:05d}_{len(b)}", "\n".join(f"{levels[n][0]} | {instance_line(n, self.instances[n - 1])}" for n in b))
-            for b in batches], [problems(b) for b in batches])
+            (f"{b[0]:05d}_{len(b)}", "\n".join(f"{levels[n][1] or '没有写'} | {instance_line(n, self.instances[n - 1])}" for n in b))
+            for b in batches], SOFTEN_SCHEMA, [problems(b) for b in batches])
         out: Dict[int, Dict[str, Any]] = {}
         for batch, answer in zip(batches, answers):
             out.update(read(batch, answer))
         return out
 
-    def write(self, storylines: List[Dict[str, Any]], levels: Dict[int, Tuple[str, str]],
-              softened: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Each storyline with its "home" and "own" version, None where there is none."""
-        shown = {n: level for n, (level, _) in levels.items() if level == OPEN or n in softened}
-        jobs: Dict[str, List[Any]] = {"home": [], "own": []}
-        for s in storylines:
-            jobs["home"].append(self.visible(s, shown, {OPEN, SOFT}))
-            jobs["own"].append(self.visible(s, shown, {OPEN, SOFT, OWN}) if len(s["about"]) == 1 else None)
-        out = [dict(s, home=None, own=None) for s in storylines]
-        def ask_page(page: str, prompt: str) -> Tuple[List[Tuple[int, Any]], List[Dict[str, Any]]]:
-            todo = [(i, v) for i, v in enumerate(jobs[page]) if v]
-            return todo, self.ask_all(page, prompt, [(storylines[i]["id"], self.request_text(storylines[i], v, softened))
-                                                     for i, v in todo], [self.write_problems(v) for _, v in todo])
-
-        prompts = {"home": HOME_PROMPT, "own": OWN_PROMPT}
-        with ThreadPoolExecutor(max_workers=len(prompts)) as pool:
-            done = dict(zip(prompts, pool.map(ask_page, prompts, prompts.values())))
-        for page, (todo, answers) in done.items():
-            for (i, v), answer in zip(todo, answers):
-                texts = {c.get("n"): c for c in dicts(answer.get("children"))}
-                # A sub-storyline that the model left out has nothing to tell on this page; its instances go too.
-                out[i][page] = {
-                    "title": text(answer, "title"), "summary": text(answer, "summary"), "instances": v["instances"],
-                    "children": [{"title": text(texts[n], "title"), "summary": text(texts[n], "summary"), "instances": c}
-                                 for n, c in enumerate(v["children"], 1) if n in texts]}
+    def months(self, storylines: List[Dict[str, Any]], levels: Dict[int, Tuple[str, str]],
+               softened: Dict[int, Dict[str, Any]], days: List[str]) -> Dict[str, Dict[str, Any]]:
+        """
+        What the timeline has for each month. The months are asked for one after the other,
+        because each request has what the months before it have told.
+        """
+        shown = [s for s in storylines if s["home"]]
+        members = {s["id"]: sorted(all_ids(s["home"])) for s in shown}
+        used = {n for ids in members.values() for n in ids}
+        public = [n for n, (level, _) in sorted(levels.items()) if level == OPEN or level == SOFT and n in softened]
+        out: Dict[str, Dict[str, Any]] = {}
+        told: List[str] = []
+        for month in sorted({days[n - 1][:7] for n in {*public, *used}}):
+            now = {i: ids for i, ids in ((i, [n for n in ids if days[n - 1].startswith(month)]) for i, ids in members.items()) if ids}
+            loose = [n for n in public if n not in used and days[n - 1].startswith(month)]
+            # What was told first: it only grows, so each request begins like the one before
+            parts = ["【写过的】\n" + ("\n".join(told) or "无"), f"【月份】{month}", "【主线】"]
+            parts += [f"{s['id']} | {s['kind']} | 主角{','.join(s['about']) or '无'} | {s['home']['title']} | {s['home']['summary']}\n"
+                      + self.month_lines(now[s["id"]], softened) for s in shown if s["id"] in now]
+            parts.append("【零散】\n" + (self.month_lines(loose, softened) or "无"))
+            answer = self.ask_all("month", MONTH_PROMPT, [(month, "\n\n".join(parts))], MONTH_SCHEMA,
+                                  [self.month_problems(now, loose)], ["month"])[0]
+            read = self.read_month(answer, now, loose)
+            told.append(f"{month}：{read['overview']['text']}")
+            told += [f"{month} {i['id'] or '零散'}：{i['title']}。{i['summary']}" for i in read["items"] if i["tier"] != FOLDED]
+            read["items"] += [self.stand_in(i, now, softened) for i in self.left_out(read, now)]
+            out[month] = read
         return out
 
-    def visible(self, s: Dict[str, Any], shown: Dict[int, str], allowed: set) -> Any:
-        """The instances a page may show, or None if they are no storyline any more."""
-        def keep(ids: List[int]) -> List[int]:
-            return [n for n in ids if shown.get(n) in allowed]
+    @staticmethod
+    def left_out(month: Dict[str, Any], now: Dict[str, List[int]]) -> List[str]:
+        """The storylines of the month that the answer does not have."""
+        there = {i["id"] for i in month["items"]}
+        return [i for i in now if i not in there]
 
-        direct, children = keep(s["instances"]), []
-        for c in s["children"]:
-            ids = keep(c["instances"])
-            if len(ids) >= MIN_INSTANCES:
-                children.append(ids)
+    def stand_in(self, ident: str, now: Dict[str, List[int]], softened: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
+        """An entry for a storyline that was left out, with the text of its longest instance of the month."""
+        n = max(now[ident], key=lambda n: len(self.instances[n - 1]["messages"]))
+        shown = {**self.instances[n - 1], **softened.get(n, {})}
+        return {"id": ident, "tier": FOLDED, "title": shown["title"], "summary": shown["summary"], "from": [n]}
+
+    @staticmethod
+    def read_month(answer: Dict[str, Any], now: Dict[str, List[int]], loose: List[int]) -> Dict[str, Any]:
+        """
+        The usable part of an answer, by tier and then in its own order. An entry that is not in the
+        input or lacks a text or a tier is left out, and so is the second one of a storyline. The
+        "id" is None for an instance outside the storylines.
+        """
+        known = {str(n): n for n in [*loose, *(n for ids in now.values() for n in ids)]}
+        singles = {str(n): n for n in loose}
+        taken = set()
+
+        def source(item: Dict[str, Any]) -> List[int]:
+            return [known[str(n)] for n in (item["from"] if isinstance(item.get("from"), list) else []) if str(n) in known]
+
+        items = []
+        for item in dicts(answer.get("items")):
+            ident, tier = str(item.get("id")), text(item, "tier")
+            if tier not in TIERS or not (text(item, "title") and text(item, "summary")):
+                continue
+            if ident in now and ident not in taken:
+                taken.add(ident)
+                entry = {"id": ident, "from": source(item)}
+            elif ident in singles and ident not in taken:
+                taken.add(ident)
+                entry = {"id": None, "from": [singles[ident]]}
             else:
-                direct += ids
-        view = {"instances": sorted(direct), "children": children}
-        return view if self.is_long(all_ids({**view, "children": [{"instances": c} for c in children]})) else None
+                continue
+            items.append({**entry, "tier": tier, "title": text(item, "title"), "summary": text(item, "summary")})
+        items.sort(key=lambda i: list(TIERS).index(i["tier"]))
+        head = answer.get("overview") if isinstance(answer.get("overview"), dict) else {}
+        return {"overview": {"text": text(head, "text"), "from": source(head)}, "items": items}
 
-    def request_text(self, s: Dict[str, Any], view: Dict[str, Any], softened: Dict[int, Dict[str, Any]]) -> str:
-        def lines(ids: List[int]) -> str:
-            return "\n".join(instance_line(n, {**self.instances[n - 1], **softened.get(n, {})}) for n in ids)
-
-        parts = [f"种类：{s['kind']}\n主角：{','.join(s['about']) or '无'}"]
-        parts += [f"【子线 {n}】\n{lines(ids)}" for n, ids in enumerate(view["children"], 1)]
-        if view["instances"]:
-            parts.append(("【不在子线里的】\n" if view["children"] else "【片段】\n") + lines(view["instances"]))
-        return "\n\n".join(parts)
-
-    def write_problems(self, view: Dict[str, Any]) -> Problems:
+    def month_problems(self, now: Dict[str, List[int]], loose: List[int]) -> Problems:
+        """`now` has the storylines of the month with their instances in it."""
         def check(answer: Dict[str, Any]) -> Tuple[List[str], List[str]]:
-            children = dicts(answer.get("children"))
-            texts = {c.get("n"): c for c in children}
-            unusable = [] if text(answer, "title") and text(answer, "summary") else ["缺少 title 或 summary"]
-            unusable += [f"子线 {n} 缺少 title 或 summary，或者输入里没有这条子线" for n, c in texts.items()
-                         if n not in range(1, len(view["children"]) + 1) or not (text(c, "title") and text(c, "summary"))]
-            return unusable, style_problems([answer, *children])
+            month = self.read_month(answer, now, loose)
+            items = month["items"]
+            unusable = [] if month["overview"]["text"] else ["缺少 overview"]
+            if not items:
+                unusable.append("items 里没有一条可用")
+            poor = []
+            missing = self.left_out(month, now)
+            if missing:
+                poor.append("items 里缺少这些主线，或者没有写 tier、标题和摘要：" + "、".join(missing))
+            count = sum(not i["id"] for i in items)
+            if not min(LOOSE[0], len(loose)) <= count <= LOOSE[1]:
+                poor.append(f"零散片段可用的有 {count} 个，应该是 {LOOSE[0]} 到 {LOOSE[1]} 个；编号要在输入里，tier、标题和摘要都要写")
+            left = len(items)
+            for tier, (least, most) in TIERS.items():
+                count = sum(i["tier"] == tier for i in items)
+                if not min(least, left) <= count <= most:
+                    poor.append(f"“{tier}”有 {count} 条，应该是 {least} 到 {most} 条")
+                left -= count
+            head = {"title": "overview", "summary": month["overview"]["text"]}
+            key, lines = [i for i in items if i["tier"] == KEY], [i for i in items if i["tier"] != KEY]
+            for part, limit in ((key, MAIN_LENGTH), (lines, LINE_LENGTH), ([head], OVERVIEW_LENGTH)):
+                long = [i["title"] for i in part if len(i["summary"]) > limit * 1.3]
+                if long:
+                    poor.append(f"这几条的摘要超过了 {limit} 个字：" + "、".join(long))
+            return unusable, poor + style_problems([head, *items])
         return check
 
+    def shown_lines(self, ids: List[int], softened: Dict[int, Dict[str, Any]]) -> str:
+        return "\n".join(instance_line(n, {**self.instances[n - 1], **softened.get(n, {})}) for n in ids)
 
-def write_review(path: Path, storylines: List[Dict[str, Any]], levels: Dict[int, Tuple[str, str]], softened: Dict[int, Dict[str, Any]],
-                 instances: List[Dict[str, Any]], names: Dict[str, str]) -> None:
-    """The draft and both texts side by side, and what was taken out of every instance."""
-    def e(value: str) -> str:
-        return re.sub(r"U\d+ ?", lambda m: f"<b>{html.escape(names[m.group().strip()])}</b>" if m.group().strip() in names
-                      else m.group(), html.escape(value))
-
-    def column(head: str, v: Any, empty: str) -> str:
-        if not v:
-            return f"<div><small>{head}</small><p class=n>{empty}</p></div>"
-        children = "".join(f"<li><b class=t>{e(c['title'])}</b> <span class=n>{len(c['instances'])}</span><br>{e(c['summary'])}</li>"
-                           for c in v["children"])
-        return (f"<div><small>{head} · {len(all_ids(v))} 个片段</small><h2>{e(v['title'])}</h2><p>{e(v['summary'])}</p>"
-                f"<ul>{children}</ul></div>")
-
-    rows = []
-    for s in storylines:
-        marked = [n for n in sorted(all_ids(s)) if levels[n][0] != OPEN]
-        items = ""
-        for n in sorted(all_ids(s), key=lambda n: (-list(LEVELS).index(levels[n][0]), n)):
-            level, reason = levels[n]
-            inst, new = instances[n - 1], softened.get(n)
-            after = (f"<b class=t>{e(new['title'])}</b><br>{e(new['summary'])}" if new
-                     else "<span class=n>不展示</span>" if level == NEVER else "<span class=n>原样</span>" if level == OPEN else "<span class=n>没有得到改写</span>")
-            items += (f"<tr class=r{list(LEVELS).index(level)}><td><i class=l{list(LEVELS).index(level)}>{level}</i><br><span class=n>{inst['start'][5:10]}</span></td>"
-                      f"<td><b class=t>{e(inst['title'])}</b><br>{e(inst['summary'])}</td><td>{after}</td>"
-                      f"<td>{'<br>'.join('· ' + e(h) for h in new['hidden']) if new else ''}<div class=n>{e(reason)}</div></td></tr>")
-        rows.append(f"<section><div class=c>{column('首页', s['home'], '首页不展示这条')}"
-                    f"{column('个人页', s['own'], '没有单独的主角，只有首页版')}{column('改写前（内部）', s, '')}</div>"
-                    f"<details><summary>{len(marked)} 个片段不是“公开”，共 {len(all_ids(s))} 个。点开看逐个对比</summary>"
-                    f"<div class=w><table><tr><th>级别<th>原来<th>改写后<th>隐去的信息</tr>{items}</table></div></details></section>")
-    path.write_text(f"""<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content="width=device-width">
-<title>展示内容审核</title><style>body{{font:15px/1.65 system-ui,sans-serif;max-width:1280px;margin:0 auto;padding:16px;color:#222;background:#fff}}
-section{{border-top:1px solid #ccc;padding:14px 0}}.c{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px}}
-h2{{font-size:17px;margin:4px 0}}p{{margin:4px 0}}ul{{padding-left:18px}}li{{margin:3px 0}}b{{color:#2a5d8f}}b.t{{color:inherit}}.n,small{{color:#767676}}
-i{{font-style:normal;font-size:13px;padding:0 5px;border-radius:3px;background:#eee}}.l1{{background:#fdf0c8}}.l2{{background:#fbd9d0}}.l3{{background:#444;color:#fff}}
-.w{{overflow-x:auto}}table{{border-collapse:collapse;min-width:860px;width:100%;margin-top:8px}}
-th,td{{text-align:left;vertical-align:top;padding:8px 10px;border-top:1px solid #ddd}}td:nth-child(1){{width:70px}}td:nth-child(2),td:nth-child(3){{width:36%}}
-summary{{cursor:pointer;margin-top:8px}}fieldset{{border:0;padding:0;margin:8px 0}}label{{margin-right:14px}}
-body:has(#f1:not(:checked)) .r1,body:has(#f0:not(:checked)) .r0,body:has(#f2:not(:checked)) .r2,body:has(#f3:not(:checked)) .r3{{display:none}}
-</style><h1>展示内容审核</h1><p class=n>含昵称和未公开的内容，只在本机打开。“淡化”改写后上首页，“仅本人”改写后只进个人页。</p>
-<fieldset>显示：<label><input type=checkbox id=f0> 公开（原样）</label><label><input type=checkbox id=f1 checked> 淡化</label><label><input type=checkbox id=f2 checked> 仅本人</label><label><input type=checkbox id=f3 checked> 不展示</label>
-<button onclick="document.querySelectorAll('details').forEach(d=>d.open=!d.open)">全部展开/收起</button></fieldset>{"".join(rows)}</html>""", encoding="utf-8")
+    def month_lines(self, ids: List[int], softened: Dict[int, Dict[str, Any]]) -> str:
+        """With the number of people, as a line names only the three who said most."""
+        return "\n".join(f"{self.shown_lines([n], softened)} | {len(self.instances[n - 1]['speakers'])}人{len(self.instances[n - 1]['messages'])}条"
+                         for n in ids)
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Decide what the pages show of the storylines, and write their texts")
-    ap.add_argument("--dir", required=True, help="Directory with instances.json and the storylines")
-    ap.add_argument("--storylines", default="storylines.json", help="Name of the storylines file in it")
-    ap.add_argument("--model", required=True, help="Name from models.toml")
-    ap.add_argument("--select", nargs="+", metavar="ID", help="Only these storylines, e.g. S3 S11")
-    ap.add_argument("--tag", default="", help="Suffix of the output names")
-    ap.add_argument("--workers", type=int, default=40, help="Parallel requests")
-    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    args = ap.parse_args()
-
-    out = Path(args.dir)
-    instances = json.loads((out / "instances.json").read_text(encoding="utf-8"))
-    number = {inst["id"]: n for n, inst in enumerate(instances, 1)}
-    storylines = []
-    for s in json.loads((out / args.storylines).read_text(encoding="utf-8"))["storylines"]:
-        if not args.select or s["id"] in args.select:
-            storylines.append({**s, "instances": [number[i] for i in s["instances"]],
-                               "children": [{**c, "instances": [number[i] for i in c["instances"]]} for c in s["children"]]})
-    model = load_models(args.config)[args.model]
-    keys = load_keys(args.config.with_name("keys.toml"))
-    if missing_keys([model], keys):
-        raise SystemExit(f"No API key for {model['provider']}")
-    speakers = json.loads((out / "speakers.json").read_text(encoding="utf-8"))
-
-    publisher = Publisher(model, keys.get(model["provider"], "none"), instances, out / f"published{args.tag}", args.workers)
-    # Everything the pages can show needs a level, also what is in no storyline.
-    numbers = sorted({n for s in storylines for n in all_ids(s)}) if args.select else list(number.values())
-    levels = publisher.levels(numbers)
-    softened = publisher.soften(levels)
-    storylines = publisher.write(storylines, levels, softened)
-
-    write_review(out / f"review{args.tag}.html", storylines, levels, softened, instances, {a: v["nickname"] for a, v in speakers.items()})
-    ident = {n: i for i, n in number.items()}
+def published(instances: List[Dict[str, Any]], levels: Dict[int, Tuple[str, str]], softened: Dict[int, Dict[str, Any]],
+              storylines: List[Dict[str, Any]], months: Dict[str, Any]) -> Dict[str, Any]:
+    """The content of published.json: like the arguments, with the ids of the instances in place of their numbers."""
+    def ident(n: int) -> str:
+        return instances[n - 1]["id"]
 
     def with_ids(v: Any) -> Any:
-        return v and {**v, "instances": [ident[n] for n in v["instances"]],
-                      "children": [{**c, "instances": [ident[n] for n in c["instances"]]} for c in v["children"]]}
+        return v and {**v, "instances": [ident(n) for n in v["instances"]],
+                      "children": [{**c, "instances": [ident(n) for n in c["instances"]]} for c in v["children"]]}
 
-    write_json(str(out / f"published{args.tag}.json"), {
-        "levels": {ident[n]: {"level": level, "reason": reason, **softened.get(n, {})} for n, (level, reason) in levels.items()},
+    def from_ids(item: Dict[str, Any]) -> Dict[str, Any]:
+        return {**item, "from": [ident(n) for n in item["from"]]}
+
+    return {
+        "levels": {ident(n): {"level": level, "reason": reason, **softened.get(n, {})} for n, (level, reason) in levels.items()},
+        "months": {month: {"overview": from_ids(m["overview"]), "items": [from_ids(i) for i in m["items"]]}
+                   for month, m in months.items()},
         "storylines": [{"id": s["id"], "kind": s["kind"], "category": s["category"], "about": s["about"],
-                        "home": with_ids(s["home"]), "own": with_ids(s["own"])} for s in storylines]})
-    print(f"[done] {len(levels)} instances: {dict(Counter(level for level, _ in levels.values()))}; "
-          f"{len(storylines)} storylines, {sum(bool(s['home']) for s in storylines)} on the home page; "
-          f"{usage_text(publisher.calls, model)} -> {out}/review{args.tag}.html")
+                        "home": with_ids(s["home"])} for s in storylines]}
 
-
-if __name__ == "__main__":
-    main()

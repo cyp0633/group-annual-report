@@ -4,13 +4,17 @@
 # [providers.<id>]
 #   base_url
 #   no_key        true for a local server that needs no key
+#   cache_key     true if it takes prompt_cache_key, which keeps requests with the same beginning together
+#   schema_body   added to the body of a request with a schema
 #
 # [[models]]
 #   name          unique label, also the directory name of the results
 #   provider, model
 #   json_mode     send response_format=json_object (default true)
+#   json_schema   true if it can be held to a JSON Schema, which is then sent instead
 #   workers       parallel requests (default 4)
-#   price_input, price_output, currency   per 1M tokens, only used to show the cost;
+#   price_input, price_output, currency   per 1M tokens, only used to show the cost; price_cached
+#                 is for input read from the cache, the full price if missing;
 #                 dollar prices are converted to yuan with cny_per_usd below
 #   params        passed to chat.completions.create as they are
 #
@@ -43,6 +47,9 @@ base_url = "https://api.x.ai/v1"
 
 [providers.openrouter]  # https://openrouter.ai/docs
 base_url = "https://openrouter.ai/api/v1"
+cache_key = true
+# Only endpoints that support the schema and neither keep nor train on what they are sent
+schema_body = { provider = { require_parameters = true, zdr = true, data_collection = "deny" } }
 
 [[models]]
 name = "deepseek-flash"
@@ -140,16 +147,45 @@ currency = "$"
 name = "mistral-5-flash"
 provider = "openrouter"
 model = "mistralai/mistral-5-flash"
-price_input = 0.084
-price_output = 0.24
+json_schema = true
+# The endpoint that keeps no data, which is the one that was billed on 2026-12-24. The cheaper one
+# ($0.084 / $0.24) is tagged "contributor".
+price_input = 0.105
+price_cached = 0.0125
+price_output = 0.3
 currency = "$"
 params = { max_tokens = 131072 }  # thinks a lot on 1000-message chunks; the limit is 262144
+
+# With little thinking: enough where a step sorts instead of writing (see topic_llm/README.md)
+[[models]]
+name = "mistral-5-flash-low"
+provider = "openrouter"
+model = "mistralai/mistral-5-flash"
+json_schema = true
+price_input = 0.105
+price_cached = 0.0125
+price_output = 0.3
+currency = "$"
+params = { max_tokens = 131072, extra_body = { reasoning = { effort = "low" }, provider = { zdr = true, data_collection = "deny" } } }
+
+[[models]]
+name = "deepseek-v4.1-flash-low"
+provider = "openrouter"
+model = "deepseek/deepseek-v4.1-flash-1214"
+json_schema = true
+# The two cheapest endpoints that keep no data; others cost several times as much
+price_input = 0.02
+price_output = 0.1
+currency = "$"
+params = { max_tokens = 131072, extra_body = { reasoning = { effort = "low" }, provider = { zdr = true, data_collection = "deny", order = ["relace", "primalabs"], allow_fallbacks = false } } }
 
 [[models]]
 name = "mimo-v2.6-pro"
 provider = "openrouter"
 model = "xiaomi/mimo-v2.6-pro"
+json_schema = true
 price_input = 0.435
+price_cached = 0.0036
 price_output = 0.87
 currency = "$"
 

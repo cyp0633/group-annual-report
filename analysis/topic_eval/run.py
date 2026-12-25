@@ -27,7 +27,8 @@ from openai import APIError, OpenAI, Timeout
 
 from analysis.pipeline.io import ensure_dir, write_json
 from analysis.topic_eval.dataset import DEFAULT_OUT, load_dataset
-from analysis.topic_eval.threads import build_prompt, parse_split, prompt_hash, system_prompt
+from analysis.topic_eval.schema import Schema
+from analysis.topic_eval.threads import answer_schema, build_prompt, parse_split, prompt_hash, system_prompt
 
 DEFAULT_CONFIG = Path(__file__).with_name("models.toml")
 
@@ -57,7 +58,7 @@ def load_models(path: Path) -> Dict[str, Dict[str, Any]]:
         model = {**config["providers"][model["provider"]], **model}
         rate = config.get("cny_per_usd")
         if rate and model.get("currency") == "$":
-            for key in ("price_input", "price_output"):
+            for key in ("price_input", "price_cached", "price_output"):
                 if key in model:
                     model[key] *= rate
             model["currency"] = "¥"
@@ -89,13 +90,52 @@ def load_result(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def request_params(model: Dict[str, Any]) -> Dict[str, Any]:
-    """Everything in the request except the messages."""
+    """
+    What identifies a request besides the messages. Saved answers are found again by it, so
+    `delivery` adds the rest: a schema or a cache key does not change what is asked.
+    """
     params: Dict[str, Any] = {"model": model["model"], **model.get("params", {})}
     if "max_completion_tokens" not in params:
         params.setdefault("max_tokens", DEFAULT_MAX_TOKENS)
     if model.get("json_mode", True):
         params.setdefault("response_format", {"type": "json_object"})
     return params
+
+
+def delivery(model: Dict[str, Any], schema: Optional[Schema] = None, cache_key: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Parameters that hold the answer to its schema and make a cached prefix likely, for the
+    models and providers that support them.
+    """
+    out: Dict[str, Any] = {}
+    if schema and model.get("json_schema"):
+        out["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
+        if model.get("schema_body"):
+            body = dict(model.get("params", {}).get("extra_body", {}))
+            for name, value in model["schema_body"].items():
+                body[name] = {**body[name], **value} if isinstance(body.get(name), dict) else value
+            out["extra_body"] = body
+    if cache_key and model.get("cache_key"):
+        out["prompt_cache_key"] = cache_key
+    return out
+
+
+def token_counts(usage: Any) -> Dict[str, Optional[int]]:
+    """Tokens of a call. The output includes the thinking, the input the part read from the cache."""
+    if usage is None:
+        return {"input_tokens": None, "output_tokens": None}
+    counts = {"input_tokens": usage.prompt_tokens, "output_tokens": usage.completion_tokens}
+    details = {"cached_tokens": (usage.prompt_tokens_details, "cached_tokens"),
+               "thinking_tokens": (usage.completion_tokens_details, "reasoning_tokens")}
+    return counts | {name: getattr(part, key, None) for name, (part, key) in details.items() if part is not None}
+
+
+def usage_cost(results: List[Dict[str, Any]], model: Dict[str, Any]) -> Tuple[int, int, int, float]:
+    """(input, of which cached, output tokens, cost) of saved answers."""
+    tokens_in, cached, tokens_out = (sum(r.get(k) or 0 for r in results) for k in ("input_tokens", "cached_tokens", "output_tokens"))
+    full = model.get("price_input", 0)
+    cost = ((tokens_in - cached) * full + cached * model.get("price_cached", full) + tokens_out * model.get("price_output", 0)) / 1e6
+    return tokens_in, cached, tokens_out, cost
 
 
 LIMITS = ("max_tokens", "max_completion_tokens")
@@ -113,8 +153,9 @@ def same_request(old: Dict[str, Any], params: Dict[str, Any]) -> bool:
             and all(old["params"].get(k, 0) <= params.get(k, 0) for k in LIMITS))
 
 
-def call_model(client: OpenAI, params: Dict[str, Any], chunk: Dict[str, Any]) -> Dict[str, Any]:
+def call_model(client: OpenAI, model: Dict[str, Any], chunk: Dict[str, Any]) -> Dict[str, Any]:
     """Ask for one chunk. Returns the result to save; failures are reported in `status`."""
+    params = request_params(model)
     result: Dict[str, Any] = {"prompt_hash": prompt_hash(chunk), "params": params}
     started = time.monotonic()
     parts: List[str] = []
@@ -128,7 +169,7 @@ def call_model(client: OpenAI, params: Dict[str, Any], chunk: Dict[str, Any]) ->
             ],
             stream=True,
             stream_options={"include_usage": True},
-            **params,
+            **{**params, **delivery(model, answer_schema(chunk))},
         )
         for event in stream:
             usage = event.usage or usage
@@ -143,8 +184,7 @@ def call_model(client: OpenAI, params: Dict[str, Any], chunk: Dict[str, Any]) ->
     text = "".join(parts)
     result.update(
         seconds=round(time.monotonic() - started, 1),
-        input_tokens=usage.prompt_tokens if usage else None,
-        output_tokens=usage.completion_tokens if usage else None,  # includes reasoning
+        **token_counts(usage),
         answer=text,
     )
     if finish_reason in MODERATION_FINISH_REASONS:
@@ -191,7 +231,7 @@ def run_model(
     client = OpenAI(api_key=api_key, base_url=model["base_url"], max_retries=5, timeout=timeout)
     ensure_dir(str(result_path(out_dir, name, "").parent))
     with ThreadPoolExecutor(max_workers=model.get("workers", 4)) as pool:
-        futures = {pool.submit(call_model, client, params, c): c for c in todo}
+        futures = {pool.submit(call_model, client, model, c): c for c in todo}
         for done, future in enumerate(as_completed(futures), 1):
             chunk, result = futures[future], future.result()
             write_json(str(result_path(out_dir, name, chunk["id"])), result)

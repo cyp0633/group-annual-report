@@ -1,38 +1,41 @@
 # 用 LLM 拆分全年对话
 
-把一整年的群聊分段，逐段交给 LLM 拆成"对话"（片段），再把相关的片段归并成跨越多天的"主线"。第一步是 `split`，第二步是 `storylines`（见下文）。
+把一整年的群聊分段，逐段交给 LLM 拆成"对话"（片段），再把相关的片段归并成跨越多天的"主线"。第一步是 `split`，第二步是 `arrange`（见下文）。
 
-段的切法、发给模型的内容、提示词和请求参数，都和 [`analysis/topic_eval`](../topic_eval/README.md) 评测时完全一样，所以评测结果可以直接参考。2026 年的评测按人工标注打分，各模型的差距都在误差范围内，最后选了 qwen3.8-flash。
+段的切法、发给模型的内容、提示词和请求参数，都和 [`analysis/topic_eval`](../topic_eval/README.md) 评测时完全一样，所以评测结果可以直接参考。2026 年的评测按人工标注打分，各模型的差距都在误差范围内，最后选了 mistral-5-flash。
 
 发给模型的每条消息都是全文，图片描述和图中文字完整保留，回复会标出它回复的是哪条（见评测的 README）。
+
+## 逐步检查
+
+```bash
+uv run -m analysis.topic_llm.steps --dir analysis/out_topic_llm_2026
+```
+
+在本机打开一个网页，按顺序列出从统计到判词的每一步：输入、一次请求包含什么、模型、用量、提示词和结果。不发送任何请求，只读已经存下的回答。点开任意片段，能看到聊天原文和它在每一步的去向。
+
+每处都可以记下问题，连同“待确认”里的选择一起存进 `notes.json`，攒够了再一起改、一起重跑。`arrange` 用了 `--tag` 的话，这里也加上同一个：`--tag _v5`。要看统计，先用 `run_pipeline` 或 `build_frontend_data` 把结果写进这个目录下的 `stats/`。
 
 ## 用法
 
 ```bash
-# 只切段、不发送：2026 年是 355 段，81,099 条消息
+# 只切段、不发送：2026 年是 109 段，81,099 条消息
 uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --dry-run
 
 # 先跑 2 段试通
-uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --model qwen3.8-flash --limit 2
+uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --limit 2
 
 # 跑全部
-uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --model qwen3.8-flash --workers 8
+uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --workers 12
 ```
 
-- 模型和 API key 沿用 `analysis/topic_eval/models.toml` 和 `keys.toml`。换接口地址时，改 `[providers.qianwen]` 的 `base_url`，key 写进 `keys.toml` 的 `qianwen`。也可以另建一个 provider，再把 qwen3.8-flash 的 `provider` 指过去。
+- 默认每段最多 1000 条，用 mistral-5-flash，结果写进 `analysis/out_topic_llm_<年份>/`。换模型用 `--model`，名字和 API key 沿用 `analysis/topic_eval/models.toml` 和 `keys.toml`。
+- 每段前面附上紧挨着它的 150 条消息，只读、不用拆分。模型会说明正文里哪些对话是接着前文聊的，`instances.json` 据此把跨段的对话接成一个片段。每个对话还标有类别、发起人和主角，整理主线时要用。
+- 改每段的条数（`--max-messages`）或前文的条数（`--context`）会改变切法，已存的回答就都用不上了，要重新付费。`--context 0` 不附前文，改用没有类别和主角的第一版提示词，后面的步骤用不了。
 - 每段的回答一到就保存，中断后重新运行会接着跑。
 - 调用出错、输出被截断、输出格式不对的段，同一次运行里会再试一次，下次运行还会重试。
 - 被内容审核拦截的段不会重试。加 `--fallback deepseek-flash`，会把这些段以及其他没做成的段交给第二个模型。
-- 2026 年评测用过的 20 段，qwen3.8-flash 的回答已经复制到 `analysis/out_topic_llm/runs/` 下。只要模型 ID 和请求参数不变，就不会重新发送，即使换了接口地址也一样。
-
-### 带前文的切分
-
-加 `--context 150`，每段前面附上紧挨着它的 150 条消息，只读、不用拆分，并改用第二版提示词（见评测的 README）。模型会说明正文里哪些对话是接着前文聊的，`instances.json` 据此把跨段的对话接成一个片段。第二版提示词还会给每个对话标上类别、发起人和主角，归并主线时要用。
-
-```bash
-uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --max-messages 1000 --context 150 \
-  --out analysis/out_topic_llm_2026 --model mistral-5-flash --workers 12
-```
+- 代号第一次按发言量排，之后照输出目录里的 `speakers.json` 不变，新来的人接着往后编号。年底重新导出再跑时，没变的段都能用已存的回答，只为新增的几周付费。所以不要删 `speakers.json`，也不要换目录。
 
 `--select <段 id ...>` 只跑指定的段，`--around N` 再加上它们前后各 N 段，用来小范围试验跨段衔接。
 
@@ -40,14 +43,11 @@ uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --max-mess
 
 ## 费用和时间
 
-按评测的结果估算（千问AI平台按量计费的价格，每段中位数 291 秒）：
-
-- 全年约 ¥33，其中输出占大头，主要花在思考上。
-- 4 个并发约 7 小时，8 个约 3.6 小时，16 个约 1.8 小时。并发能开多高取决于接口的限流。
+2026 年到 11 月 18 日的 109 段实际花了 ¥12.24，输出占大头，主要花在思考上。年底只补跑新增的几周。
 
 ## 输出
 
-都在 `analysis/out_topic_llm/`，已加入 `.gitignore`。
+都在 `analysis/out_topic_llm_<年份>/`，已加入 `.gitignore`。
 
 | 文件 | 内容 |
 |---|---|
@@ -55,6 +55,7 @@ uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --max-mess
 | `speakers.json` | 代号对应的 QQ 号和昵称，只留在本地 |
 | `runs/<模型>/<段>.json` | 模型的原始回答、token 用量和耗时 |
 | `threads.json` | 全部对话，按开始时间排序 |
+| `instances.json` | 接上了跨段对话的片段，格式和 `threads.json` 一样 |
 
 `threads.json` 里每个对话：
 
@@ -62,7 +63,7 @@ uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --max-mess
 {
   "id": "20260203-120001-1",
   "chunk": "20260203-120001",
-  "model": "qwen3.8-flash",
+  "model": "mistral-5-flash",
   "title": "简历再帮我看一眼",
   "summary": "……",
   "start": "2026-02-03 20:10:05",
@@ -76,59 +77,138 @@ uv run -m analysis.topic_llm.split --input raw_test.jsonl --year 2026 --max-mess
 - `messages` 是消息的 seq。导出文件偶尔会重复使用同一个 seq（2026 年有 3 处），需要精确对应时，用 `chunk` 加 `ids`（段内编号，对应 `chunks.json`）。
 - 没归进任何对话的消息不在这个文件里。评测中这类消息约占 1.5%。
 
-## 归并主线
+## 整理主线和页面文字
 
 ```bash
-uv run -m analysis.topic_llm.storylines --dir analysis/out_topic_llm_2026 --model mistral-5-flash --workers 40
+uv run -m analysis.topic_llm.arrange --dir analysis/out_topic_llm_2026 --tag _v5
 ```
 
-主线是一组前后有关联、能看出来龙去脉的片段，至少 3 个，分布在至少 2 天。为了让每个人的拆法一致，主线分种类（代码里的 `KINDS`）：
+读 `instances.json`，一条命令做完定级、归并、成文和排月。主线是一组前后有关联、能看出来龙去脉的片段，至少 3 个，分布在至少 2 天。为了让每个人的拆法一致，主线分种类：
 
 - 工作求职、学业科研、留学生活、健康健身：每人每种最多一条，下面再分子线。例如实习、转正、秋招合成一条。
 - 旅行出差、爱好、感情家庭、生活：每件事一条。
 - 活动：几位群友参加的同一次活动只有一条，不按人拆，例如一次多人旅行。
 - 事件：新闻、比赛、产品发布。
-- 梗：不算主线，单独存放。如果玩笑说的是某人的实际经历，就归进那段经历。
 
-读 `instances.json`，分四步：
+| 步骤 | 一次请求 | 做什么 |
+|---|---|---|
+| `level` | 50 个片段 | 定级，标准见“决定页面上展示什么”。放在最前面，私密的片段就不会出现在后面的请求里 |
+| `soften` | 最多 40 个片段 | 照定级时写的理由，改写"淡化"的片段 |
+| `sort` | 一个人全年的片段，或一个类别里没有主角的片段 | 找出主线，并给每个片段写明归哪条、或者都不归。每堆问 3 遍，至少 2 遍都有的主线才留下 |
+| `join` | 全部出行、活动和事件 | 把几个人名下的同一次活动合成一条。问 3 遍，按多数 |
+| `part` | 全部主线，只有标题和摘要 | 有的主线只是另一条的一小段，例如专程去参加一次面试，并进去。问 3 遍，按多数 |
+| `fill` | 一次活动，加最多 200 个前后一天内没有归属的片段 | 补漏：一顿饭、一张照片单独看认不出是活动的一部分。问 3 遍，都说是才算 |
+| `write` | 一条主线 | 分子线，写标题和摘要。页面直接用这份文字 |
+| `month` | 一个月 | 排时间线，见“决定页面上展示什么” |
 
-1. `find`：找候选主线。和某位群友自己有关的片段按人归堆，其余的按类别归堆，每堆发一次请求。
-2. `merge`：每人一条的种类直接合并，不问模型。其余的只看标题和摘要来合并；所有人的出行和活动放在一起比较，因为同一次聚会会在几个人名下各出现一次。
-3. `assign`：每 50 个片段一批，判断各属于哪条主线，或者都不属于。
-4. `check`：每条主线单独核对，去掉无关的片段；只是题材相同的整条作废。片段较多时按内容分子线，并写出定稿的标题和摘要。最后用同样的办法核对没被主线收走的梗（`memes`）。
+一个片段只归一条主线：先归多人活动，再归在里面说得最多的人。
 
-回答里有空列表、出现"他""她"，或者太多片段没进子线时，会带着原因退回重写。这一步的标题和摘要只是内部记录，页面上的文字由下面的 `publish` 另写。请求 120 秒没有新内容就算卡死，断开重试。
+每一步的模型写在代码的 `MODELS` 里，用 `--use write=mistral-5-flash` 换。`--until level` 做完某一步就停，可以先看看定级。每个回答都存在 `arranged<tag>/<步骤>/` 下，中断后重新运行会接着跑，只发送有变化的请求。请求 120 秒没有新内容就算卡死，断开重试。
 
-每个回答都存在 `storylines/<步骤>/` 下，中断后重新运行会接着跑，只发送有变化的请求。想重复跑一遍比较稳定性时，加 `--tag _b`，结果会另存一份。
+输出 `storylines<tag>.json` 和 `published<tag>.json`，供 `verdict`、`replay` 和 `export` 使用。只发送片段的标题、摘要、类别和代号，不发送聊天原文。
 
-只发送片段的标题、摘要、类别和代号，不发送聊天原文。输出：
+### 为什么这样分步、用这些模型
 
-- `storylines.json`：`storylines` 是全部主线，每条有种类、类别、主角、子线、片段，以及发起最多和说得最多的人；`memes` 是群梗；`categories` 是每个类别里发起最多和说得最多的人。
-- `report.html`：按类别浏览全部主线。页面里有昵称，只在本机打开。
+2026-12-24 的对比，标准是人工逐条判断的 119 处：
 
-`--labels` 会用评测的人工标注算一遍同组比例。标注的消息对相距都不到 60 条，几乎反映不出主线的好坏。
+- 便宜的模型问 3 遍再投票，比好模型问 1 遍更稳，费用是原来的五分之一。3 遍里有 2 遍找到的主线，26 条里判断要留的有 22 条。只有 1 票的片段，18 个里合适的有 13 个，和 2 票的差不多，所以也收。
+- 一次读完没归属的片段来补漏，几乎补不上；只问活动前后的片段、每个都要回答，才有用。
+- 写文字的三个模型盲选是 3 比 3 比 2，没有差别，所以用最便宜的。
+- 定级只需要很少的思考。原来的标准太严，15 处有分歧的全部判断为"首页照写"，已经放宽。
 
 ## 决定页面上展示什么
 
-```bash
-uv run -m analysis.topic_llm.publish --dir analysis/out_topic_llm_2026 --storylines storylines_v3.json --model mistral-5-flash
-```
+`arrange` 里的 `level`、`soften` 和 `month` 三步，代码在 `publish.py`。
 
 1. `level`：给每个片段定级。没拿到级别的，按"仅本人"处理。
-   - 公开：照原样上首页，大多数片段都是这一级。
+   - 公开：照原样上首页，绝大多数片段都是这一级，包括平常的生病、恋爱消息、公司和学校的传闻、粗口和开得重的玩笑。
    - 淡化：整件事可以上首页，只改个别数字或用词。
-   - 仅本人：整件事就是当事人的隐私，或者放上首页会让人难过，只进当事人的个人页。
+   - 仅本人：整件事当事人不会愿意当众再提，例如经期、亲密关系里的矛盾、严重的病情。
    - 不展示：伤害自己的念头，谁的页面都不出现。
 
    不公开只有两种理由：暴露隐私（或给人惹麻烦），会让群友难过。话题消极、牵涉群外人、内容琐碎都不算。
-2. `soften`：逐个改写"淡化"和"仅本人"的片段，写出新标题、新摘要和隐去的信息。时间线展开时用改写后的文字，不能用原标题。
-3. `home` 和 `own`（同时进行，只看得到改写后的片段）：每条主线分别写首页版和个人页版。首页版的请求里不包含"仅本人"的片段，也不包含草稿标题。去掉之后不够 3 个片段的主线，不上首页。
+2. `soften`：改写"淡化"的片段，写出新标题、新摘要和隐去的信息。之后的步骤和时间线都用改写后的文字。"仅本人"和"不展示"的片段从这里起不再发送，时间线上也看不到；"仅本人"的只有写本人的判词时会读。
+3. `month`：排时间线的每个月。每月一次请求，喂当月全部可公开的片段（标题和摘要，"淡化"的用改写版）和各主线的全年标题、摘要，一次决定并写出：
+   - `overview`：月首插画旁边的一两句话。排好 `items` 之后，从“重点”里挑全群最记得住的一两件事，并对照前几个月的导语，避免主角总是同一个人。
+   - `items`：当月内容排成一个列表，按重要性从高到低。当月的主线全部在内，零散片段只挑 5 到 8 个；每条都由模型写标题、摘要，并给出 `tier`：
+     - 重点，4 到 6 条，占一大块；
+     - 次要，6 到 10 条，各占一行；
+     - 其余，点开才看得到。
 
-`--select S3 S11` 只处理指定的主线。输出 `published.json`，以及 `review.html`（两版和草稿并排，再逐个对比不是"公开"的片段：原来、改写后、隐去的信息和理由）。
+   页面照这个顺序显示，不按日期排。能公开的主线，在它出现的每个月都看得到；重写几次后仍然漏掉的，由程序补在末尾，文字照抄它当月最长的片段。主线的标题和摘要也用在主角个人页的逐月部分。
 
-前端的数据是公开的静态文件，`own` 的文字和"仅本人"的片段不能直接放进去，要按人分开生成，或者加访问控制。
+   主次由模型看分量、转折、画面感和参加的人数来定，不按片段数量排：婚礼、转博这样的大事往往只有两三个片段。各月按顺序跑，后面的月份带着前面写过的重点和次要，免得重复，所以重写某个月会让它后面的月份都重新发送。每条文字的 `from` 是它依据的片段。每月约 5 万 token 输入、5 万 token 输出，约 ¥0.1，要跑 3 到 5 分钟。
+
+## 挑原话
+
+```bash
+uv run -m analysis.topic_llm.replay --dir analysis/out_topic_llm_2026 --input raw_test.jsonl --year 2026
+```
+
+给时间线上的片段挑几条聊天原文，页面照 QQ 的样子显示成气泡。要在 `arrange` 之后运行，用 `--published` 指定它的输出，只读评为“公开”的片段；不到 5 条消息或只有一个人说话的不读。
+
+- 模型只回答消息编号，文字由程序从聊天记录里照抄，所以不会改写或编造。只有图片的说明是模型写的，因为导出里没有原图，只有描述。
+- 每批里的片段互相比，每 6 段最多选 1 段，每段最多 10 条。不设名额时，模型会选走一半以上。
+- 几个人（至少 3 个）接连说同一句话时，模型只选第一条，其余由程序收进 `echo`，页面叠成一摞。
+- 名字是发言当时的群名片，`@` 到的人也是。
+- 定级时只看标题和摘要，没看过原文，所以提示词要求逐条再检查一次隐私。**发布前还要自己看一遍** `replays.html`：里面标出了选中的几条和整段对话。不合适的，直接从 `replays.json` 里删掉。重新运行会覆盖手改的结果。
+
+默认用 `deepseek-v4.1-flash-low`，全年约 256 个请求、¥1。同样 123 个片段，它和 mimo-v2.6-pro 挑中的约有一半相同，都挑中的段落选的消息几乎一样；mimo 单独挑中的稍好笑一点，但全年约 ¥16，想用时加 `--model mimo-v2.6-pro`。
+
+`--dry-run` 只看要发多少，`--limit 8` 从全年均匀取 8 批试跑，`--tag` 让试跑结果另存一份。
+
+`export` 把原话写进 `replays.json`，再由 `publish_site` 和其他数据一起发布，登录的群友都能看到。页面上原话接在片段的摘要下面，不代替摘要。
+
+## 导出给前端
+
+```bash
+uv run -m analysis.topic_llm.export --dir analysis/out_topic_llm_2026 --published published.json --out analysis/out_frontend
+```
+
+写出时间线和搜索用的 `topics.json`，以及首页用的 `home.json`（星空和名场面，都按规则挑选）。只有"公开"和"淡化"的片段会写进去，"淡化"的用改写后的文字；每天各类别的消息数是按全部片段统计的。文字里的群友写成 `{{QQ号}}`，页面显示时换成头像和昵称。
+
+人数不少于 `--highlight-people` 的片段算名场面，已经画进全年主线图的主线（片段不少于 `LANE_SIZE`）里的除外；每个月登什么，照 `publish` 的 `month` 一步。片段放在消息最多的那一天，不是开始的那一天。
+
+如果输出目录里已经有 `user_persona.json`，会顺手去掉其中不在"公开"片段里的引用原话。所以要先跑 `run_pipeline`，再导出。
+
+### 个人页的扉页和判词
+
+```bash
+uv run -m analysis.topic_llm.verdict --dir analysis/out_topic_llm_2026 --storylines storylines_v5.json --published published_v5.json --out analysis/out_frontend --model mimo-v2.6-pro
+```
+
+写 `user_annual_summaries.json`，每人两次请求。两次的开头是同一份提示词和同一份材料，要做的事写在最后，第二次就能命中缓存：
+
+1. `fit`：给五种体裁（原话集、词条、列传、判词诗、年终鉴定）打分，取比全群平均高出最多的一种，免得大家都分到同一种。
+2. `verdict`：按选好的体裁写。扉页是本人的一句原话加当时的情形，判词在页面最底下，两边各自能看懂。每种体裁的字段、条数和字数都是固定的，不合格会退回重写：引号里的话要在输入里有原文，诗要七言押韵，列传的注要对得上号。
+
+判词只给本人看，所以素材是他参与过的全部对话，带聊天原文，不管 `publish` 评的级，只排除"不展示"的。结果不能放到公开的地方。
+
+`--select QQ号` 只写指定的人，`--style 列传` 指定体裁，`--dry-run` 只看请求有多长。不超过 50 条消息的人不写，扉页显示固定句式。
+
+### 判词的插画
+
+```bash
+uv run -m analysis.topic_llm.illustrations --dir analysis/out_topic_llm_2026 --data analysis/out_frontend
+```
+
+默认用 OpenRouter 上的 gpt-image-2.6 sunburst 画，质量 `high`，和月份的插画一样；画风按判词的体裁固定。每张约 ¥0.33，不到一分钟。只画还没有的，画好的存成 `out_topic_llm_2026/illustrations/U13.webp`，再复制进输出目录。重写判词之后画面变了，会自动重画。先看要画几张用 `--dry-run`，只画几个人用 `--select QQ号`。
+
+发给服务商的只有 `verdict` 写的那段画面描述，不带代号、昵称和聊天原文。但描述本身取自这个人的聊天，而这个模型没有承诺零保留的接口。
+
+想自己画，就把图按代号存到同一个目录（如 `U13.svg`，SVG、PNG、WebP、JPG 都可以），程序不会覆盖。`prompts` 会把所有人的 prompt 汇总到 `prompts.md`，`collect` 只检查和复制，不画图：
+
+```bash
+uv run -m analysis.topic_llm.illustrations prompts --dir analysis/out_topic_llm_2026 --data analysis/out_frontend
+uv run -m analysis.topic_llm.illustrations collect --dir analysis/out_topic_llm_2026 --data analysis/out_frontend
+```
+
+每张不超过 4 MB；SVG 不能有脚本，不能引用外部文件。没画完也可以先导入，缺的人不显示插画。
+
+这一步之后执行 `uv run -m analysis.publish_site`，网站才会用上新的话题、判词和插画。
+
+开发时用虚构数据：依次跑 `analysis.utils.make_fake_data`、`analysis.pipeline.build_frontend_data`（参数见前者的说明）、`analysis.utils.make_fake_topics` 和 `analysis.publish_site`。
 
 ## 局限
 
-- 不带 `--context` 时每段单独拆分，跨两段的对话会变成两个。
 - 在评测中，人工判断为"同一件事"的消息对里，qwen3.8-flash 把 17% 拆到了不同对话，例如同一段留学生活、同一份实习的不同细节。这些也要靠归并合到一起。

@@ -53,7 +53,9 @@ xai = "xai-..."
 openrouter = "sk-or-..."
 ```
 
-美元价格按 `models.toml` 里的 `cny_per_usd` 换算，报告里的费用都是人民币。
+美元价格按 `models.toml` 里的 `cny_per_usd` 换算，报告里的费用都是人民币。命中缓存的输入按 `price_cached` 算。
+
+标了 `json_schema = true` 的模型，请求里会带上回答的 JSON Schema（见 `schema.py`），其他模型仍只要求输出 JSON。带不带 Schema 都算同一个请求，存下的回答照样能用。
 
 结果逐段保存，中断后重新运行会接着跑，只重试调用出错的段。数据集、提示词或模型参数变了，相应的段会自动重跑。
 

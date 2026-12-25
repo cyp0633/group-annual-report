@@ -1,0 +1,15 @@
+# 复制成 config.toml 再填。里面有邮箱授权码，不要提交到仓库。
+
+site = "https://report.example.com"  # 网站地址，写进每个人的链接
+port = 8787                          # 只监听本机，由 Caddy 转发
+
+# 有人的链接泄露了，就在这里把他的数字加 1，再重启服务。他的旧链接会失效，要重新获取。
+[resets]
+# 10001 = 1
+
+[mail]
+host = "smtp.qq.com"
+port = 465
+user = "10000@qq.com"
+password = "授权码"                   # QQ 邮箱、163 等要用授权码，不是登录密码
+name = "群聊年度报告"                 # 发件人显示的名字

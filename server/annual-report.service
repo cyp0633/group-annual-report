@@ -1,0 +1,18 @@
+[Unit]
+Description=Data and personal reports of the annual report
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=annual-report
+WorkingDirectory=/srv/annual-report/server
+ExecStart=/usr/bin/python3 /srv/annual-report/server/app.py
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/annual-report/server/data
+
+[Install]
+WantedBy=multi-user.target

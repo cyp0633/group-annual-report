@@ -1,0 +1,23 @@
+report.example.com {
+	encode zstd gzip
+	# The links carry their keys in the address, so requests must not be written to a log.
+	log_skip
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	# Their names change with their content. One that is gone must be a 404, not index.html.
+	handle /assets/* {
+		root * /srv/annual-report/frontend/dist
+		@there file
+		header @there Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * /srv/annual-report/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

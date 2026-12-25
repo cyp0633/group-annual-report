@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 
 """
-Compute statistics: topic enrichment, user stats, and social graph.
+Compute statistics: user stats, social graph and group-wide activity.
 """
 
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import re
 from urllib.parse import urlsplit
 
@@ -61,130 +61,18 @@ def count_emoji(content: str | None) -> int:
     return len(_QQ_FACE_PATTERN.findall(content or "")) + len(_EMOJI_PATTERN.findall(typed_text(content)))
 
 
-def enrich_topics(
-    topic_stats: Dict[int, Dict[str, Any]],
-    enriched_messages: List[Dict[str, Any]],
-    segments: List[Dict[str, Any]],
-) -> Dict[int, Dict[str, Any]]:
-    """
-    Enrich topic stats with:
-    - top_speaker: user_id with most messages in this topic
-    - intensity: messages / duration_minutes
-    - hot_reply: most referenced message seq (with text and author)
-    - top_segments: top N segments by message_count
-    """
-    # Build seq -> message lookup (optimization: avoid O(n^2) scan)
-    seq_to_msg: Dict[int, Dict[str, Any]] = {}
-    for msg in enriched_messages:
-        seq = msg.get("seq")
-        if seq is not None:
-            seq_to_msg[seq] = msg
-
-    # Build topic -> messages mapping
-    topic_messages: Dict[int, List[Dict]] = defaultdict(list)
-    for msg in enriched_messages:
-        topic_id = msg.get("topic_id")
-        if topic_id is not None and topic_id != -1:
-            topic_messages[topic_id].append(msg)
-
-    # Build topic -> segments mapping
-    topic_segments: Dict[int, List[Dict]] = defaultdict(list)
-    for seg in segments:
-        topic_id = seg.get("topic_id", -1)
-        if topic_id != -1:
-            topic_segments[topic_id].append(seg)
-
-    enriched = {}
-    for topic_id, stats in topic_stats.items():
-        if topic_id == -1:
-            continue  # Skip noise topic
-
-        msgs = topic_messages.get(topic_id, [])
-        segs = topic_segments.get(topic_id, [])
-
-        # top_speaker
-        speaker_counts = Counter(msg.get("sender_qq") for msg in msgs if msg.get("sender_qq"))
-        top_speaker = speaker_counts.most_common(1)[0][0] if speaker_counts else None
-        participants = list(speaker_counts.keys())
-
-        # intensity
-        # FIX: Calculate duration as sum of segments, not total span
-        total_seconds = 0
-        for s in segs:
-            s_start = parse_ts(s.get("start_ts", ""))
-            s_end = parse_ts(s.get("end_ts", ""))
-            seg_dur = (s_end - s_start).total_seconds()
-            total_seconds += seg_dur  # Sum actual segment durations
-            
-        # Apply minimum to total duration, not per-segment
-        duration_minutes = max(1, total_seconds / 60)
-        intensity = len(msgs) / duration_minutes
-
-        # hot_reply: count references (reply_seq or quote_seq) - optimized with seq_to_msg
-        reply_targets: Counter[int] = Counter()
-        for msg in msgs:
-            for ref_field in ["reply_seq", "quote_seq"]:
-                ref_seq = msg.get(ref_field)
-                if ref_seq:
-                    reply_targets[ref_seq] += 1
-
-        hot_reply_seq = reply_targets.most_common(1)[0][0] if reply_targets else None
-        hot_reply = None
-        if hot_reply_seq and hot_reply_seq in seq_to_msg:
-            ref_msg = seq_to_msg[hot_reply_seq]
-            hot_reply = {
-                "seq": hot_reply_seq,
-                "text": ref_msg.get("content", ""),
-                "sender_qq": ref_msg.get("sender_qq"),
-                "sender_nickname": ref_msg.get("sender_nickname", ""),
-                "reference_count": reply_targets[hot_reply_seq],
-            }
-
-        # top_segments: top 5 by message_count
-        top_segments = sorted(
-            segs,
-            key=lambda s: s.get("message_count", 0),
-            reverse=True,
-        )[:5]
-        top_segments_data = [
-            {
-                "text_preview": s.get("text_preview", "")[:200],  # Truncate
-                "start_ts": s.get("start_ts"),
-                "end_ts": s.get("end_ts"),
-                "message_count": s.get("message_count", 0),
-                "participants_count": s.get("participants_count", 0),
-            }
-            for s in top_segments
-        ]
-
-        enriched[topic_id] = {
-            **stats,
-            "top_speaker": top_speaker,
-            "participants": participants,
-            "intensity": round(intensity, 2),
-            "hot_reply": hot_reply,
-            "top_segments": top_segments_data,
-        }
-
-    return enriched
-
-
 def compute_user_stats(
-    enriched_messages: List[Dict[str, Any]],
-    topic_stats: Dict[int, Dict[str, Any]],
+    messages: List[Dict[str, Any]],
 ) -> Dict[int, Dict[str, Any]]:
     """
     Compute per-user statistics:
     - message_count
-    - topic_participation_count (excluding -1)
     - reply_received_count
     - reply_sent_count
-    - longest_gap_break: max time gap between consecutive messages
     """
     user_stats: Dict[int, Dict[str, Any]] = defaultdict(
         lambda: {
             "message_count": 0,
-            "topics": set(),
             "reply_received": 0,
             "reply_sent": 0,
             "messages": [],
@@ -221,13 +109,13 @@ def compute_user_stats(
 
     # Build seq -> message lookup for reply tracking and featured message tracking
     seq_to_msg: Dict[int, Dict] = {}
-    for msg in enriched_messages:
+    for msg in messages:
         seq = msg.get("seq")
         if seq:
             seq_to_msg[seq] = msg
 
     # First pass: collect basic stats and detect repeats of other users (within 15 minutes)
-    for msg in sorted(enriched_messages, key=lambda m: (_get_ts(m) or datetime.min, m.get("seq") or 0)):
+    for msg in sorted(messages, key=lambda m: (_get_ts(m) or datetime.min, m.get("seq") or 0)):
         user_id = msg.get("sender_qq")
         if not user_id:
             continue
@@ -238,10 +126,6 @@ def compute_user_stats(
 
         if is_withdrawn(msg):
             stats["withdrawn"] += 1
-
-        topic_id = msg.get("topic_id")
-        if topic_id is not None and topic_id != -1:
-            stats["topics"].add(topic_id)
 
         # Count reply/quote sent
         if msg.get("reply_seq") or msg.get("quote_seq"):
@@ -263,7 +147,7 @@ def compute_user_stats(
             last_seen_by_content[normalized] = (msg_ts, user_id)
 
     # Second pass: count replies received
-    for msg in enriched_messages:
+    for msg in messages:
         for ref_field in ["reply_seq", "quote_seq"]:
             ref_seq = msg.get(ref_field)
             if ref_seq and ref_seq in seq_to_msg:
@@ -272,7 +156,7 @@ def compute_user_stats(
                     user_stats[target_user]["reply_received"] += 1
 
     # Third pass: count featured messages from system messages
-    for msg in enriched_messages:
+    for msg in messages:
         if msg.get("msg_type") == "system":
             content_data = msg.get("content_data", {})
             system_data = content_data.get("system", {})
@@ -281,55 +165,99 @@ def compute_user_stats(
                 if target_qq and target_qq in user_stats:
                     user_stats[target_qq]["featured_count"] += 1
 
-    # Compute longest_gap_break for each user
     result = {}
     for user_id, stats in user_stats.items():
-        messages = sorted(stats["messages"], key=lambda m: m.get("timestamp", ""))
-        longest_gap = timedelta(0)
-        gap_start = None
-        gap_end = None
-
-        for i in range(1, len(messages)):
-            prev_ts = parse_ts(messages[i - 1].get("timestamp", ""))
-            curr_ts = parse_ts(messages[i].get("timestamp", ""))
-            gap = curr_ts - prev_ts
-            if gap > longest_gap:
-                longest_gap = gap
-                gap_start = prev_ts
-                gap_end = curr_ts
-
+        own = sorted(stats["messages"], key=lambda m: m.get("timestamp", ""))
         result[user_id] = {
             "user_id": user_id,
             "message_count": stats["message_count"],
-            "topic_participation_count": len(stats["topics"]),
             "reply_received_count": stats["reply_received"],
             "reply_sent_count": stats["reply_sent"],
             "withdrawn_message_count": stats["withdrawn"],
             "featured_message_count": stats["featured_count"],
             "repeat_count": int(repeat_counts.get(user_id, 0)),
-            "longest_gap_break_hours": round(longest_gap.total_seconds() / 3600, 1) if longest_gap else 0,
-            "longest_gap_break_start": gap_start.isoformat(sep=" ") if gap_start else None,
-            "longest_gap_break_end": gap_end.isoformat(sep=" ") if gap_end else None,
         }
 
         # Add nickname from most recent message
-        if messages:
-            result[user_id]["nickname"] = messages[-1].get("sender_nickname", "")
+        if own:
+            result[user_id]["nickname"] = own[-1].get("sender_nickname", "")
 
     return result
 
 
+# Someone who speaks this soon after another in the same conversation is answering them.
+ANSWER_WITHIN = timedelta(minutes=10)
+# Below this many interactions between two people, their affinity is mostly chance.
+AFFINITY_MIN_WEIGHT = 50
+
+
+def _pair_affinity(pairs: Dict[Tuple[int, int], int]) -> Dict[Tuple[int, int], float]:
+    """
+    How many times more two people interact than their activity alone explains.
+
+    Everybody talks most with the busiest members, so raw counts only find those. The expected
+    count of a pair is x[a] * x[b], with x chosen so that everyone's expected total is their
+    real one. Nobody answers themselves, which is why x is not simply the total.
+    """
+    totals: Dict[int, int] = defaultdict(int)
+    for (a, b), count in pairs.items():
+        totals[a] += count
+        totals[b] += count
+    if len(totals) < 3:
+        return {pair: 1.0 for pair in pairs}
+
+    x = {user: total ** 0.5 for user, total in totals.items()}
+    for _ in range(300):
+        everyone = sum(x.values())
+        x = {user: (x[user] * totals[user] / (everyone - x[user])) ** 0.5 for user in x}
+    return {(a, b): count / (x[a] * x[b]) for (a, b), count in pairs.items()}
+
+
+def _answered_users(
+    messages: List[Dict[str, Any]],
+    conversations: List[List[int]],
+) -> Dict[int, int]:
+    """
+    Who each message answers, as {seq: user_id}, for messages that do not quote anyone.
+
+    Only a tenth of the messages use the reply button, and some members hardly ever do. In a
+    conversation the others mostly answer whoever spoke last. Taking the last speaker of the
+    whole group instead would mix up conversations that run at the same time.
+    """
+    by_seq = {m["seq"]: m for m in messages if m.get("seq") and m.get("sender_qq")}
+    answered: Dict[int, int] = {}
+    for conversation in conversations:
+        turns = sorted(
+            (parse_ts(by_seq[seq]["timestamp"]), seq, by_seq[seq]["sender_qq"])
+            for seq in set(conversation) if seq in by_seq
+        )
+        for (before, _, other), (now, seq, sender) in zip(turns, turns[1:]):
+            if other != sender and now - before <= ANSWER_WITHIN:
+                answered.setdefault(seq, other)
+    return answered
+
+
 def build_social_graph(
-    enriched_messages: List[Dict[str, Any]],
+    messages: List[Dict[str, Any]],
+    conversations: Optional[List[List[int]]] = None,
 ) -> Dict[str, Any]:
     """
-    Build social network graph from reply/quote relationships.
+    Build the social graph from who answers whom.
+
+    A message that replies to or quotes another answers its author. With `conversations` (lists
+    of seqs), the other messages answer the last speaker of their conversation; without them
+    only replies and quotes count.
 
     Returns:
         {
-            "nodes": [{"id": user_id, "name": nickname, ...}],
-            "edges": [{"source": user_id, "target": user_id, "weight": count}]
+            "nodes": [{"id": user_id, "name": nickname, "sent": count, "received": count}],
+            "edges": [{"source": user_id, "target": user_id, "weight": count,
+                       "forward": count, "back": count, "replies": count,
+                       "affinity": float or None}]
         }
+
+    There is one edge per pair: `forward` counts source answering target, `back` the other
+    way round, and `weight` is both; `replies` of them used the reply button. `affinity` is explained at `_pair_affinity`.
     """
     def _sort_key(msg: Dict[str, Any]):
         """Ensure we traverse messages chronologically so the latest nickname wins."""
@@ -345,7 +273,7 @@ def build_social_graph(
 
     # Build user info
     user_info: Dict[int, Dict[str, Any]] = {}
-    for msg in sorted(enriched_messages, key=_sort_key):
+    for msg in sorted(messages, key=_sort_key):
         user_id = msg.get("sender_qq")
         if not user_id:
             continue
@@ -355,79 +283,79 @@ def build_social_graph(
             user_info[user_id] = {
                 "id": user_id,
                 "name": nickname or f"User_{user_id}",
+                "sent": 0,
+                "received": 0,
             }
         elif nickname:
             # Always prefer the latest non-empty nickname
             user_info[user_id]["name"] = nickname
 
-    # Build edges: A -> B means A replies/quotes B
+    # Build edges: A -> B means A answers B
     edges: Dict[Tuple[int, int], int] = defaultdict(int)
     seq_to_user: Dict[int, int] = {}
 
     # First pass: build seq -> user mapping
-    for msg in enriched_messages:
+    for msg in messages:
         seq = msg.get("seq")
         user_id = msg.get("sender_qq")
         if seq and user_id:
             seq_to_user[seq] = user_id
 
+    answered = _answered_users(messages, conversations or [])
+    replies: Dict[Tuple[int, int], int] = defaultdict(int)
+
     # Second pass: count edges
-    for msg in enriched_messages:
+    for msg in messages:
         sender = msg.get("sender_qq")
         if not sender:
             continue
 
-        for ref_field in ["reply_seq", "quote_seq"]:
-            ref_seq = msg.get(ref_field)
-            if ref_seq and ref_seq in seq_to_user:
-                target = seq_to_user[ref_seq]
-                if sender != target:  # Exclude self-replies
-                    edges[(sender, target)] += 1
+        target = seq_to_user.get(msg.get("reply_seq")) or seq_to_user.get(msg.get("quote_seq"))
+        explicit = target is not None
+        if not explicit:
+            target = answered.get(msg.get("seq"))
+        if target is None or target == sender:  # Exclude self-replies
+            continue
+        edges[(sender, target)] += 1
+        if explicit:
+            replies[(min(sender, target), max(sender, target))] += 1
 
-    # Convert to list format
-    nodes = list(user_info.values())
+    pairs: Dict[Tuple[int, int], int] = defaultdict(int)
+    for (src, tgt), count in edges.items():
+        pairs[(min(src, tgt), max(src, tgt))] += count
+        user_info[src]["sent"] += count
+        user_info[tgt]["received"] += count
+
+    affinity = _pair_affinity(pairs)
     edges_list = [
-        {"source": src, "target": tgt, "weight": weight}
-        for (src, tgt), weight in edges.items()
+        {
+            "source": a,
+            "target": b,
+            "weight": weight,
+            "forward": edges.get((a, b), 0),
+            "back": edges.get((b, a), 0),
+            "replies": replies.get((a, b), 0),
+            "affinity": round(affinity[(a, b)], 2) if weight >= AFFINITY_MIN_WEIGHT else None,
+        }
+        for (a, b), weight in pairs.items()
     ]
 
-    return {"nodes": nodes, "edges": edges_list}
+    return {"nodes": list(user_info.values()), "edges": edges_list}
 
 
 def compute_global_stats(
     messages: List[Dict[str, Any]],
-    enriched_messages: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """
     Compute global statistics:
-    - date_series: daily message counts, active users, active topics
     - month_series: monthly aggregates
-    - hour_heatmap: 7x24 matrix (weekday x hour)
-    - total_by_hour: hourly totals
     - top_active_hours: top hours by message count
     """
-    # Build enriched message lookup by seq for topic_id
-    seq_to_enriched: Dict[int, Dict[str, Any]] = {}
-    for msg in enriched_messages:
-        seq = msg.get("seq")
-        if seq is not None:
-            seq_to_enriched[seq] = msg
-
-    # Daily stats
-    date_stats: Dict[str, Dict[str, Any]] = defaultdict(
-        lambda: {
-            "message_count": 0,
-            "active_users": set(),
-            "active_topics": set(),
-        }
-    )
-
     # Monthly stats
     month_stats: Dict[str, Dict[str, Any]] = defaultdict(
         lambda: {
             "message_count": 0,
             "active_users": set(),
-            "active_topics": set(),
         }
     )
 
@@ -441,7 +369,7 @@ def compute_global_stats(
         user_id, value = counter.most_common(1)[0]
         return {"user_id": int(user_id), "value": int(value)}
 
-    for msg in enriched_messages:
+    for msg in messages:
         timestamp = msg.get("timestamp")
         user_id = msg.get("sender_qq")
         if not timestamp or not user_id:
@@ -458,8 +386,6 @@ def compute_global_stats(
             msg.get("content", "") or ""
         )
 
-    # Hour heatmap: weekday (0=Monday) x hour (0-23)
-    hour_heatmap: List[List[int]] = [[0] * 24 for _ in range(7)]
     total_by_hour: List[int] = [0] * 24
 
     for msg in messages:
@@ -472,50 +398,21 @@ def compute_global_stats(
         except Exception:
             continue
 
-        # Date key
-        date_key = ts.date().isoformat()
         month_key = f"{ts.year}-{ts.month:02d}"
 
-        # Update daily/monthly stats
-        date_stats[date_key]["message_count"] += 1
         month_stats[month_key]["message_count"] += 1
 
         sender_qq = msg.get("sender_qq")
         if sender_qq:
-            date_stats[date_key]["active_users"].add(sender_qq)
             month_stats[month_key]["active_users"].add(sender_qq)
 
-        # Get topic_id from enriched message
-        seq = msg.get("seq")
-        if seq and seq in seq_to_enriched:
-            topic_id = seq_to_enriched[seq].get("topic_id")
-            if topic_id is not None and topic_id != -1:
-                date_stats[date_key]["active_topics"].add(topic_id)
-                month_stats[month_key]["active_topics"].add(topic_id)
-
-        # Hour heatmap
-        weekday = ts.weekday()  # 0=Monday, 6=Sunday
-        hour = ts.hour
-        hour_heatmap[weekday][hour] += 1
-        total_by_hour[hour] += 1
-
-    # Convert to list format
-    date_series = [
-        {
-            "date": date,
-            "message_count": stats["message_count"],
-            "active_users": len(stats["active_users"]),
-            "active_topics": len(stats["active_topics"]),
-        }
-        for date, stats in sorted(date_stats.items())
-    ]
+        total_by_hour[ts.hour] += 1
 
     month_series = [
         {
             "month": month,
             "message_count": stats["message_count"],
             "active_users": len(stats["active_users"]),
-            "active_topics": len(stats["active_topics"]),
             "top_speaker": {
                 "by_messages": _top(month_user_message_counts.get(month, Counter())),
                 "by_length": _top(month_user_length_counts.get(month, Counter())),
@@ -535,153 +432,37 @@ def compute_global_stats(
     )[:10]
 
     return {
-        "date_series": date_series,
         "month_series": month_series,
-        "hour_heatmap": hour_heatmap,
-        "total_by_hour": total_by_hour,
         "top_active_hours": top_active_hours,
     }
 
 
-def compute_topic_metrics_extra(
-    topic_stats: Dict[int, Dict[str, Any]],
-    enriched_messages: List[Dict[str, Any]],
-    segments: List[Dict[str, Any]],
-    revival_gap_hours: float = 24.0,
-    top_participants_n: int = 8,
-) -> Dict[int, Dict[str, Any]]:
-    """
-    Compute extra topic metrics:
-    - duration_hours: topic duration in hours
-    - revival_count: number of times topic was revived (gap > revival_gap_hours)
-    - top_participants: top N participants by message count
-    """
-    # Build topic -> messages mapping
-    topic_messages: Dict[int, List[Dict]] = defaultdict(list)
-    for msg in enriched_messages:
-        topic_id = msg.get("topic_id")
-        if topic_id is not None and topic_id != -1:
-            topic_messages[topic_id].append(msg)
-
-    # Build topic -> segments mapping (sorted by start_ts)
-    topic_segments: Dict[int, List[Dict]] = defaultdict(list)
-    for seg in segments:
-        topic_id = seg.get("topic_id", -1)
-        if topic_id != -1:
-            topic_segments[topic_id].append(seg)
-
-    # Sort segments by start_ts for each topic
-    for topic_id in topic_segments:
-        topic_segments[topic_id].sort(
-            key=lambda s: parse_ts(s.get("start_ts", ""))
-        )
-
-    result = {}
-    for topic_id, stats in topic_stats.items():
-        if topic_id == -1:
-            continue
-
-        msgs = topic_messages.get(topic_id, [])
-        segs = topic_segments.get(topic_id, [])
-
-        # duration_hours
-        # FIX: Calculate duration as sum of segments
-        total_seconds = 0
-        for s in segs:
-            s_start = parse_ts(s.get("start_ts", ""))
-            s_end = parse_ts(s.get("end_ts", ""))
-            seg_dur = (s_end - s_start).total_seconds()
-            total_seconds += seg_dur  # Sum actual segment durations
-            
-        # Apply minimum to total duration, not per-segment
-        duration_hours = max(0, total_seconds) / 3600.0
-
-        # revival_count: count gaps between segments > revival_gap_hours
-        revival_count = 0
-        for i in range(1, len(segs)):
-            prev_end = parse_ts(segs[i - 1].get("end_ts", ""))
-            curr_start = parse_ts(segs[i].get("start_ts", ""))
-            gap_hours = (curr_start - prev_end).total_seconds() / 3600.0
-            if gap_hours > revival_gap_hours:
-                revival_count += 1
-
-        # top_participants
-        speaker_counts = Counter(
-            msg.get("sender_qq") for msg in msgs if msg.get("sender_qq")
-        )
-        top_participants = [
-            {"user_id": user_id, "message_count": count}
-            for user_id, count in speaker_counts.most_common(top_participants_n)
-        ]
-
-        result[topic_id] = {
-            "topic_id": topic_id,
-            "duration_hours": round(duration_hours, 2),
-            "revival_count": revival_count,
-            "top_participants": top_participants,
-        }
-
-    return result
-
-
 def compute_user_persona(
-    enriched_messages: List[Dict[str, Any]],
-    topic_stats: Dict[int, Dict[str, Any]],
-    segments: List[Dict[str, Any]],
-    top_topics_n: int = 5,
+    messages: List[Dict[str, Any]],
     top_quoted_k: int = 5,
 ) -> Dict[int, Dict[str, Any]]:
     """
     Compute user persona metrics:
-    - top_topics: top N topics by message count
     - active_hours: hourly message distribution (24 elements)
-    - firestarter_topics_count: number of topics user started
-    - reviver_count: number of times user revived a topic (started new segment after gap)
     - top_quoted_messages: top K messages by reference count
     """
     # Build seq -> message lookup
     seq_to_msg: Dict[int, Dict[str, Any]] = {}
-    for msg in enriched_messages:
+    for msg in messages:
         seq = msg.get("seq")
         if seq is not None:
             seq_to_msg[seq] = msg
 
     # Build user -> messages mapping
     user_messages: Dict[int, List[Dict]] = defaultdict(list)
-    for msg in enriched_messages:
+    for msg in messages:
         user_id = msg.get("sender_qq")
         if user_id:
             user_messages[user_id].append(msg)
 
-    # Build topic -> segments mapping (sorted by start_ts)
-    topic_segments: Dict[int, List[Dict]] = defaultdict(list)
-    for seg in segments:
-        topic_id = seg.get("topic_id", -1)
-        if topic_id != -1:
-            topic_segments[topic_id].append(seg)
-
-    for topic_id in topic_segments:
-        topic_segments[topic_id].sort(
-            key=lambda s: parse_ts(s.get("start_ts", ""))
-        )
-
-    # Build topic -> first message mapping (for firestarter)
-    topic_first_msg: Dict[int, Dict[str, Any]] = {}
-    for msg in enriched_messages:
-        topic_id = msg.get("topic_id")
-        if topic_id is not None and topic_id != -1:
-            if topic_id not in topic_first_msg:
-                topic_first_msg[topic_id] = msg
-            else:
-                # Compare by seq
-                current_seq = topic_first_msg[topic_id].get("seq", float("inf"))
-                new_seq = msg.get("seq", float("inf"))
-                if new_seq < current_seq:
-                    topic_first_msg[topic_id] = msg
-
     # Count references to each message
     message_ref_counts: Counter[int] = Counter()
-    for msg in enriched_messages:
+    for msg in messages:
         for ref_field in ["reply_seq", "quote_seq"]:
             ref_seq = msg.get(ref_field)
             if ref_seq:
@@ -689,23 +470,6 @@ def compute_user_persona(
 
     result = {}
     for user_id, msgs in user_messages.items():
-        # top_topics
-        topic_counts = Counter(
-            msg.get("topic_id")
-            for msg in msgs
-            if msg.get("topic_id") is not None and msg.get("topic_id") != -1
-        )
-        top_topics = [
-            {
-                "topic_id": topic_id,
-                "message_count": count,
-                "rank": rank + 1,
-            }
-            for rank, (topic_id, count) in enumerate(
-                topic_counts.most_common(top_topics_n)
-            )
-        ]
-
         # active_hours: hourly distribution
         active_hours = [0] * 24
         for msg in msgs:
@@ -716,34 +480,6 @@ def compute_user_persona(
                     active_hours[ts.hour] += 1
                 except Exception:
                     pass
-
-        # firestarter_topics_count
-        firestarter_topics_count = sum(
-            1
-            for topic_id, first_msg in topic_first_msg.items()
-            if first_msg.get("sender_qq") == user_id
-        )
-
-        # reviver_count: count segments where user sent first message after gap
-        reviver_count = 0
-        user_topics = set(msg.get("topic_id") for msg in msgs if msg.get("topic_id") is not None and msg.get("topic_id") != -1)
-        for topic_id in user_topics:
-            segs = topic_segments.get(topic_id, [])
-            if len(segs) < 2:
-                continue
-            for i in range(1, len(segs)):
-                prev_end = parse_ts(segs[i - 1].get("end_ts", ""))
-                curr_start = parse_ts(segs[i].get("start_ts", ""))
-                gap_hours = (curr_start - prev_end).total_seconds() / 3600.0
-                if gap_hours > 24.0:  # Revival gap threshold
-                    # Check if user sent first message in this segment
-                    seg_start_seq = segs[i].get("utter_seq_min")
-                    if seg_start_seq:
-                        # Find first message in this segment
-                        for msg in msgs:
-                            if msg.get("seq") == seg_start_seq:
-                                reviver_count += 1
-                                break
 
         # top_quoted_messages: user's messages that were most referenced
         user_quoted = []
@@ -762,37 +498,75 @@ def compute_user_persona(
 
         result[user_id] = {
             "user_id": user_id,
-            "top_topics": top_topics,
             "active_hours": active_hours,
-            "firestarter_topics_count": firestarter_topics_count,
-            "reviver_count": reviver_count,
             "top_quoted_messages": top_quoted_messages,
         }
 
     return result
 
 
+# Messages without any text, by msg_type; shown like the "<图片>" of an image
+TEXTLESS = {"video": "<视频>", "red_packet": "<红包>", "call": "<通话>"}
+
+
+def compute_user_reactions(messages: List[Dict[str, Any]], top_k: int = 3) -> Dict[int, Dict[str, Any]]:
+    """
+    Emoji reactions that each user received, for the users who got any:
+    - received: reactions on all their messages
+    - message_count: messages that got at least one
+    - top_messages: the top K messages by reactions, without those that got a single one
+    """
+    reacted: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    for msg in messages:
+        if msg.get("sender_qq") and msg.get("reaction_count"):
+            reacted[msg["sender_qq"]].append(msg)
+
+    result = {}
+    for user_id, msgs in reacted.items():
+        msgs.sort(key=lambda m: (-m["reaction_count"], m["timestamp"]))
+        result[user_id] = {
+            "received": sum(m["reaction_count"] for m in msgs),
+            "message_count": len(msgs),
+            "top_messages": [
+                {
+                    "text": m.get("content") or TEXTLESS.get(m.get("msg_type"), "<消息>"),
+                    "timestamp": m["timestamp"],
+                    "count": m["reaction_count"],
+                }
+                for m in msgs[:top_k]
+                if m["reaction_count"] > 1
+            ],
+        }
+    return result
+
+
+def mean_message_length(styles: Dict[Any, Dict[str, Any]]) -> float:
+    """Average message length of the group: the mean of the members' own averages."""
+    lengths = [s["avg_message_length_words"] for s in styles.values()]
+    return round(sum(lengths) / len(lengths), 1) if lengths else 0
+
+
 def compute_user_messaging_style(
-    enriched_messages: List[Dict[str, Any]],
+    messages: List[Dict[str, Any]],
     user_persona: Dict[int, Dict[str, Any]],
 ) -> Dict[int, Dict[str, Any]]:
     """
     Compute messaging style metrics for each user:
     - avg_message_length_words
     - emoji_count, emoji_density
-    - question_rate, exclamation_rate
+    - question_rate
     - reply_rate (reply/quote share)
     - median_reply_latency_seconds
     - max_consecutive_messages
-    - chronotype_hour, chronotype_label
+    - chronotype_label
     """
     import statistics
-    _re_url = re.compile(r"(https?://\\S+|www\\.\\S+)", re.IGNORECASE)
+    _re_url = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
     
 
     # Build user -> messages mapping
     user_messages: Dict[int, List[Dict]] = defaultdict(list)
-    for msg in enriched_messages:
+    for msg in messages:
         user_id = msg.get("sender_qq")
         if user_id:
             user_messages[user_id].append(msg)
@@ -812,7 +586,7 @@ def compute_user_messaging_style(
         return (ts, seq)
 
     global_sorted = sorted(
-        (m for m in enriched_messages if m.get("sender_qq")),
+        (m for m in messages if m.get("sender_qq")),
         key=_safe_sort_key,
     )
     max_consecutive_by_user: Dict[int, int] = defaultdict(int)
@@ -832,7 +606,7 @@ def compute_user_messaging_style(
 
     # Build seq -> message lookup for reply latency
     seq_to_msg: Dict[int, Dict] = {}
-    for msg in enriched_messages:
+    for msg in messages:
         seq = msg.get("seq")
         if seq:
             seq_to_msg[seq] = msg
@@ -854,8 +628,8 @@ def compute_user_messaging_style(
         emoji_count = sum(count_emoji(msg.get("content")) for msg in sorted_msgs)
         emoji_density = emoji_count / len(sorted_msgs) if sorted_msgs else 0
         
-        # Question and exclamation rate (punctuation-based; best-effort).
-        # Strip URLs to avoid counting "?" and "!" from shared links.
+        # Question rate (punctuation-based; best-effort).
+        # Strip URLs to avoid counting "?" from shared links.
         def _clean_for_punct(text: str) -> str:
             return _re_url.sub("", text or "")
 
@@ -864,13 +638,7 @@ def compute_user_messaging_style(
             for msg in sorted_msgs
             if ("?" in (t := _clean_for_punct(msg.get("content", ""))) or "？" in t)
         )
-        exclamation_count = sum(
-            1
-            for msg in sorted_msgs
-            if ("!" in (t := _clean_for_punct(msg.get("content", ""))) or "！" in t)
-        )
         question_rate = (question_count / len(sorted_msgs) * 100) if sorted_msgs else 0
-        exclamation_rate = (exclamation_count / len(sorted_msgs) * 100) if sorted_msgs else 0
 
         # Reply/quote rate: a more reliable "interaction" proxy than punctuation.
         reply_count = sum(1 for msg in sorted_msgs if msg.get("reply_seq") or msg.get("quote_seq"))
@@ -927,11 +695,9 @@ def compute_user_messaging_style(
             "emoji_count": emoji_count,
             "emoji_density": round(emoji_density, 2),
             "question_rate": round(question_rate, 1),
-            "exclamation_rate": round(exclamation_rate, 1),
             "reply_rate": round(reply_rate, 1),
             "median_reply_latency_seconds": round(median_latency, 1) if median_latency else None,
             "max_consecutive_messages": max_consecutive,
-            "chronotype_hour": round(chronotype_hour, 1),
             "chronotype_label": chronotype_label,
             "night_owl_ratio": round(night_owl_ratio, 3),
         }
@@ -939,319 +705,34 @@ def compute_user_messaging_style(
     return result
 
 
-def compute_social_centrality(
-    graph_data: Dict[str, Any],
-) -> Dict[int, Dict[str, Any]]:
-    """
-    Compute social network centrality metrics:
-    - degree
-    - betweenness_centrality
-    - pagerank
-    
-    Uses simple algorithms (no NetworkX dependency for now)
-    """
-    nodes = graph_data.get("nodes", [])
-    edges = graph_data.get("edges", [])
-    
-    # Build adjacency structure
-    degree: Dict[int, int] = defaultdict(int)
-    adjacency: Dict[int, set] = defaultdict(set)
-    
-    for edge in edges:
-        src = int(edge["source"])
-        tgt = int(edge["target"])
-        weight = edge.get("weight", 1)
-        
-        degree[src] += weight
-        degree[tgt] += weight
-        adjacency[src].add(tgt)
-        adjacency[tgt].add(src)
-    
-    # Simple PageRank (power iteration)
-    node_ids = [int(n["id"]) for n in nodes]
-    pagerank = {nid: 1.0 / len(node_ids) for nid in node_ids}
-    damping = 0.85
-    
-    for _ in range(20):  # 20 iterations
-        new_pagerank = {}
-        for nid in node_ids:
-            incoming = [
-                src for src in node_ids 
-                if nid in adjacency[src]
-            ]
-            rank_sum = sum(
-                pagerank[src] / max(len(adjacency[src]), 1)
-                for src in incoming
-            )
-            new_pagerank[nid] = (1 - damping) / len(node_ids) + damping * rank_sum
-        pagerank = new_pagerank
-    
-    # Normalize PageRank
-    max_pr = max(pagerank.values()) if pagerank else 1
-    if max_pr > 0:
-        pagerank = {k: v / max_pr for k, v in pagerank.items()}
-    
-    # Simple betweenness (approximation using degree and clustering)
-    betweenness = {}
-    for nid in node_ids:
-        neighbors = adjacency[nid]
-        if len(neighbors) < 2:
-            betweenness[nid] = 0.0
-        else:
-            # Count edges between neighbors
-            edges_between = 0
-            for n1 in neighbors:
-                for n2 in neighbors:
-                    if n1 < n2 and n2 in adjacency[n1]:
-                        edges_between += 1
-            max_edges = len(neighbors) * (len(neighbors) - 1) / 2
-            clustering = edges_between / max_edges if max_edges > 0 else 0
-            # Betweenness inversely related to clustering
-            betweenness[nid] = (1 - clustering) * len(neighbors) / len(node_ids)
-    
-    result = {}
-    for nid in node_ids:
-        result[nid] = {
-            "user_id": nid,
-            "degree": degree.get(nid, 0),
-            "betweenness_centrality": round(betweenness.get(nid, 0), 3),
-            "pagerank": round(pagerank.get(nid, 0), 3),
-        }
-    
-    return result
-
-
-def compute_topic_loyalty_score(
-    enriched_messages: List[Dict[str, Any]],
-    topic_stats: Dict[int, Dict[str, Any]],
-) -> Dict[int, Dict[str, Any]]:
-    """
-    Compute topic loyalty (Gini coefficient) for each user.
-    0 = explorer (messages evenly distributed across topics)
-    1 = specialist (messages concentrated in few topics)
-    """
-    # Build user -> topic -> message count mapping
-    user_topic_counts: Dict[int, Counter] = defaultdict(Counter)
-    
-    for msg in enriched_messages:
-        user_id = msg.get("sender_qq")
-        topic_id = msg.get("topic_id")
-        if user_id and topic_id is not None and topic_id != -1:
-            user_topic_counts[user_id][topic_id] += 1
-    
-    result = {}
-    for user_id, topic_counts in user_topic_counts.items():
-        # Sort ascending for stable Gini calculation in [0, 1]
-        counts = sorted(topic_counts.values())
-        
-        if not counts:
-            result[user_id] = {
-                "user_id": user_id,
-                "loyalty_score": 0.0,
-                "dominant_topic_id": -1,
-                "dominant_topic_ratio": 0.0,
-            }
-            continue
-        
-        # Gini coefficient
-        n = len(counts)
-        total = sum(counts)
-        weighted_sum = sum((i + 1) * count for i, count in enumerate(counts))
-        gini = (2 * weighted_sum) / (n * total) - (n + 1) / n if n > 0 and total > 0 else 0
-        gini = max(0.0, min(gini, 1.0))
-        
-        # Dominant topic
-        dominant_topic_id = topic_counts.most_common(1)[0][0]
-        dominant_count = topic_counts[dominant_topic_id]
-        dominant_ratio = dominant_count / total if total > 0 else 0
-        
-        result[user_id] = {
-            "user_id": user_id,
-            "loyalty_score": round(gini, 3),
-            "dominant_topic_id": dominant_topic_id,
-            "dominant_topic_ratio": round(dominant_ratio, 3),
-        }
-    
-    return result
-
-
-def compute_achievement_counts(
-    user_messaging_style: Dict[int, Dict[str, Any]],
-    user_persona: Dict[int, Dict[str, Any]],
-) -> Dict[str, int]:
-    """
-    Compute group-wide achievement counts for Hall of Fame.
-    """
-    night_owls = sum(
-        1 for style in user_messaging_style.values()
-        if style.get("chronotype_label") == "Night Owl"
-    )
-    
-    sub_60s_responders = sum(
-        1 for style in user_messaging_style.values()
-        if style.get("median_reply_latency_seconds") is not None
-        and style["median_reply_latency_seconds"] < 60
-    )
-    
-    revivers = sum(
-        1 for persona in user_persona.values()
-        if persona.get("reviver_count", 0) > 0
-    )
-    
-    firestarter_5plus = sum(
-        1 for persona in user_persona.values()
-        if persona.get("firestarter_topics_count", 0) >= 5
-    )
-    
-    monologuer_5plus = sum(
-        1 for style in user_messaging_style.values()
-        if style.get("max_consecutive_messages", 0) >= 5
-    )
-    
-    return {
-        "night_owls_count": night_owls,
-        "sub_60s_responders_count": sub_60s_responders,
-        "reviver_count": revivers,
-        "firestarter_5plus_count": firestarter_5plus,
-        "monologuer_5plus_count": monologuer_5plus,
-    }
-
-
 def compute_user_activity_metric(
-    enriched_messages: List[Dict[str, Any]],
+    messages: List[Dict[str, Any]],
     user_stats: Dict[int, Dict[str, Any]],
 ) -> Dict[int, Dict[str, Any]]:
-    """
-    Compute a comprehensive activity metric for each user (0-100 scale).
-    
-    The metric combines:
-    - Message volume (normalized)
-    - Topic participation breadth (normalized)
-    - Reply engagement (replies sent + received, normalized)
-    - Active days (unique days active, normalized)
-    - Consistency factor (penalizes burst-only activity)
-    
-    Returns a dict with user_id -> {
-        "user_id": int,
-        "nickname": str,
-        "activity_score": float (0-100),
-        "message_count": int,
-        "topic_participation_count": int,
-        "reply_engagement": int (replies sent + received),
-        "active_days": int,
-        "consistency_factor": float (0-1),
-        "breakdown": {
-            "message_score": float,
-            "topic_score": float,
-            "engagement_score": float,
-            "days_score": float,
-            "consistency_bonus": float  # as percentage
-        }
-    }
-    """
-    # Get total stats for normalization
-    all_user_ids = set(user_stats.keys())
-    if not all_user_ids:
-        return {}
-    
-    # Calculate max values for normalization
-    max_messages = max((stats.get("message_count", 0) for stats in user_stats.values()), default=1)
-    max_topics = max((stats.get("topic_participation_count", 0) for stats in user_stats.values()), default=1)
-    max_replies = max(
-        (stats.get("reply_sent_count", 0) + stats.get("reply_received_count", 0) 
-         for stats in user_stats.values()), 
-        default=1
-    )
-    
-    # Calculate total time span for active days normalization
-    all_timestamps = []
-    user_messages_by_date = defaultdict(lambda: defaultdict(int))
-    
-    for msg in enriched_messages:
+    """Each user's nickname, message count and number of days with at least one message."""
+    active_days: Dict[int, set] = defaultdict(set)
+    for msg in messages:
         user_id = msg.get("sender_qq")
         timestamp = msg.get("timestamp")
         if user_id and timestamp:
             try:
-                ts = parse_ts(timestamp)
-                date_key = ts.date().isoformat()
-                user_messages_by_date[user_id][date_key] += 1
-                all_timestamps.append(ts)
+                active_days[user_id].add(parse_ts(timestamp).date())
             except Exception:
                 pass
-    
-    # Calculate max active days for normalization
-    max_active_days = max(
-        (len(dates) for dates in user_messages_by_date.values()),
-        default=1
-    )
-    
-    result = {}
-    for user_id, stats in user_stats.items():
-        nickname = stats.get("nickname", f"User_{user_id}")
-        message_count = stats.get("message_count", 0)
-        topic_count = stats.get("topic_participation_count", 0)
-        reply_sent = stats.get("reply_sent_count", 0)
-        reply_received = stats.get("reply_received_count", 0)
-        reply_engagement = reply_sent + reply_received
-        
-        # Active days
-        active_days = len(user_messages_by_date.get(user_id, {}))
-        
-        # Consistency factor: penalize users who only have activity on very few days
-        # Formula: active_days / max(1, message_count / 10)
-        # This gives higher score to users who spread messages across more days
-        if message_count > 0:
-            expected_days_for_volume = max(1, message_count / 10)  # Roughly 10 msgs per day expected
-            consistency_factor = min(1.0, active_days / expected_days_for_volume)
-        else:
-            consistency_factor = 0.0
-        
-        # Normalize components (0-100 scale)
-        message_score = min(100.0, (message_count / max_messages) * 100) if max_messages > 0 else 0.0
-        topic_score = min(100.0, (topic_count / max_topics) * 100) if max_topics > 0 else 0.0
-        engagement_score = min(100.0, (reply_engagement / max_replies) * 100) if max_replies > 0 else 0.0
-        days_score = min(100.0, (active_days / max_active_days) * 100) if max_active_days > 0 else 0.0
-        
-        # Weighted combination (weights can be adjusted)
-        # Message volume: 30%, Topics: 20%, Engagement: 25%, Active days: 15%, Consistency: 10%
-        base_score = (
-            message_score * 0.30 +
-            topic_score * 0.20 +
-            engagement_score * 0.25 +
-            days_score * 0.15
-        )
-        
-        # Apply consistency factor as a multiplier (not penalty, but bonus)
-        # Users with better consistency get up to 10% bonus
-        consistency_bonus = consistency_factor * 0.10
-        final_score = base_score * (1.0 + consistency_bonus)
-        
-        # Cap at 100
-        activity_score = min(100.0, final_score)
-        
-        result[user_id] = {
+
+    return {
+        user_id: {
             "user_id": user_id,
-            "nickname": nickname,
-            "activity_score": round(activity_score, 2),
-            "message_count": message_count,
-            "topic_participation_count": topic_count,
-            "reply_engagement": reply_engagement,
-            "active_days": active_days,
-            "consistency_factor": round(consistency_factor, 3),
-            "breakdown": {
-                "message_score": round(message_score, 2),
-                "topic_score": round(topic_score, 2),
-                "engagement_score": round(engagement_score, 2),
-                "days_score": round(days_score, 2),
-                "consistency_bonus": round(consistency_bonus * 100, 2),  # As percentage
-            }
+            "nickname": stats.get("nickname", f"User_{user_id}"),
+            "message_count": stats.get("message_count", 0),
+            "active_days": len(active_days[user_id]),
         }
-    
-    return result
+        for user_id, stats in user_stats.items()
+    }
 
 
 def compute_user_checkin_streak_days(
-    enriched_messages: List[Dict[str, Any]],
+    messages: List[Dict[str, Any]],
 ) -> Dict[int, int]:
     """
     Compute each user's longest consecutive-day activity streak.
@@ -1260,7 +741,7 @@ def compute_user_checkin_streak_days(
     """
     user_days = defaultdict(set)  # user_id -> set(date_ordinal)
 
-    for msg in enriched_messages:
+    for msg in messages:
         user_id = msg.get("sender_qq")
         timestamp = msg.get("timestamp")
         if not user_id or not timestamp:
@@ -1325,7 +806,7 @@ def compute_voice_totals(messages: List[Dict[str, Any]]) -> Dict[int, Dict[str, 
     return dict(totals)
 
 
-def _previous_year_window(
+def previous_year_window(
     messages: List[Dict[str, Any]],
     previous_messages: List[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]] | None:
@@ -1353,7 +834,7 @@ def _previous_year_window(
 
 
 def compute_media_stats(
-    enriched_messages: List[Dict[str, Any]],
+    messages: List[Dict[str, Any]],
     user_stats: Dict[int, Dict[str, Any]],
     previous_messages: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
@@ -1364,7 +845,6 @@ def compute_media_stats(
     - global: 全局统计 (用于首页)
     - rankings: TOP 3 排行榜 (用于首页)
     - by_user: 个人详细统计 (用于个人报告)
-    - voice_compare: 与去年同期对比的时间范围和全群语音总量；没有 previous_messages 时为 None
 
     previous_messages 是上一年的消息。给出时，每人的 voice 会多一个 previous 字段，
     记录去年同期（与今年数据相同的月日范围）的语音条数、时长和字数。
@@ -1387,11 +867,13 @@ def compute_media_stats(
     # 个人统计 (用于个人报告)
     user_media_stats: Dict[int, Dict] = defaultdict(lambda: {
         "voice": {"count": 0, "total_duration": 0, "max_duration": 0, "char_count": 0, "transcribed_count": 0},
-        "share": {"count": 0, "platform_counts": defaultdict(int), "night_count": 0},
+        "share": {"count": 0, "platform_counts": defaultdict(int)},
         "image": {"count": 0},
         "file": {"count": 0, "total_size": 0, "academic_count": 0},
     })
     
+    night_shares: Counter[int] = Counter()  # 23:00-06:00，只用来评奖项
+
     def _detect_source_from_url(url: str) -> str:
         if not url:
             return ""
@@ -1486,7 +968,7 @@ def compute_media_stats(
         return False
 
     # 遍历所有消息
-    for msg in enriched_messages:
+    for msg in messages:
         user_id = msg.get("sender_qq")
         if not user_id:
             continue
@@ -1535,7 +1017,7 @@ def compute_media_stats(
                 try:
                     hour = parse_ts(timestamp).hour
                     if hour >= 23 or hour < 6:
-                        user_media_stats[user_id]["share"]["night_count"] += 1
+                        night_shares[user_id] += 1
                 except Exception:
                     pass
             
@@ -1571,21 +1053,13 @@ def compute_media_stats(
         key=lambda x: (-x[1], x[0]),
     )[:3]
 
-    voice_compare = None
     if previous_messages is not None:
-        windowed = _previous_year_window(enriched_messages, previous_messages)
+        windowed = previous_year_window(messages, previous_messages)
         if windowed is not None:
-            window_messages, span = windowed
-            previous_totals = compute_voice_totals(window_messages)
+            previous_totals = compute_voice_totals(windowed[0])
             empty = {"count": 0, "total_duration": 0, "char_count": 0, "transcribed_count": 0}
             for uid, data in user_media_stats.items():
                 data["voice"]["previous"] = previous_totals.get(uid, dict(empty))
-            voice_compare = {
-                **span,
-                "previous_global": {
-                    key: sum(t[key] for t in previous_totals.values()) for key in empty
-                },
-            }
 
     image_ranking = sorted(
         [(uid, data["image"]["count"]) for uid, data in user_media_stats.items() if data["image"]["count"] > 0],
@@ -1597,11 +1071,6 @@ def compute_media_stats(
         key=lambda x: x[1], reverse=True
     )[:3]
     
-    file_ranking = sorted(
-        [(uid, data["file"]["count"]) for uid, data in user_media_stats.items() if data["file"]["count"] > 0],
-        key=lambda x: x[1], reverse=True
-    )[:3]
-
     academic_file_ranking = sorted(
         [(uid, data["file"].get("academic_count", 0)) for uid, data in user_media_stats.items() if data["file"].get("academic_count", 0) > 0],
         key=lambda x: x[1], reverse=True
@@ -1638,7 +1107,7 @@ def compute_media_stats(
             awards.append("chat_collector")
         
         # 夜间分享 (23:00-06:00)
-        if share.get("night_count", 0) >= 3:
+        if night_shares[user_id] >= 3:
             awards.append("night_sharer")
         
         # 文件奖项
@@ -1659,7 +1128,6 @@ def compute_media_stats(
             "voice_duration_top3": voice_duration_ranking,
             "image_top3": image_ranking,
             "share_top3": share_ranking,
-            "file_top3": file_ranking,
             "academic_top3": academic_file_ranking,
         },
         "by_user": {
@@ -1672,5 +1140,4 @@ def compute_media_stats(
             }
             for uid, data in user_media_stats.items()
         },
-        "voice_compare": voice_compare,
     }

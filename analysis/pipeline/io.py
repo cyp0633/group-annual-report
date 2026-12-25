@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-IO utilities for loading messages, segments, and topic stats.
+IO utilities for loading messages and writing JSON.
 """
 
 import json
@@ -16,6 +16,12 @@ from .chatlab import is_chatlab_file, load_chatlab
 def parse_ts(ts: str) -> datetime:
     """Parse timestamp string to datetime."""
     return datetime.fromisoformat(ts)  # "YYYY-mm-dd HH:MM:SS"
+
+
+def load_conversations(path: str) -> List[List[int]]:
+    """The message seqs of every conversation in the instances.json that topic_llm.split writes."""
+    with open(path, "r", encoding="utf-8") as f:
+        return [conversation["messages"] for conversation in json.load(f)]
 
 
 def load_messages(
@@ -64,29 +70,6 @@ def load_previous_year_messages(path: str, year: Optional[int]) -> Optional[List
 def is_withdrawn(msg: Dict[str, Any]) -> bool:
     """True if the message was withdrawn, whether or not the time it took is known."""
     return bool(msg.get("withdrawn")) or msg.get("withdrawn_after") is not None
-
-
-def load_segments(path: str) -> List[Dict[str, Any]]:
-    """Load segments_with_topics.json."""
-    with open(path, "r", encoding="utf-8") as f:
-        segments = json.load(f)
-    # Sort by utter_seq_min for efficient scanning
-    segments.sort(key=lambda s: s.get("utter_seq_min", 0))
-    return segments
-
-
-def load_topic_stats(path: str) -> Dict[int, Dict[str, Any]]:
-    """Load topic_stats.json and return as dict keyed by topic_id."""
-    with open(path, "r", encoding="utf-8") as f:
-        stats_list = json.load(f)
-    return {int(s["topic_id"]): s for s in stats_list}
-
-
-def write_jsonl(path: str, items: List[Dict[str, Any]]):
-    """Write items as JSONL (one JSON object per line)."""
-    with open(path, "w", encoding="utf-8") as f:
-        for item in items:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
 
 
 def write_json(path: str, data: Any, indent: int = 2):

@@ -11,6 +11,9 @@ the rest of the pipeline does not need to know which format it was given:
     seq, timestamp ("YYYY-mm-dd HH:MM:SS"), sender_qq, sender_nickname, content,
     msg_type, content_data, quote_seq, quote_text, withdrawn, withdrawn_after
 
+and one that messages.json does not have: reaction_count, the emoji reactions (表情回应) a
+message got. The export does not say who sent them.
+
 `content` only ever holds what the sender typed plus short <...> placeholders.
 File names, image descriptions (altText) and OCR text are deliberately left out, so
 that they cannot leak into word clouds, keywords or embeddings.
@@ -271,6 +274,9 @@ def load_chatlab(path: str, year: Optional[int] = None) -> Tuple[int, List[Dict[
             recalls.setdefault(seq, msg)
         else:
             msg.update(_convert_chat_message(rec, uid_to_qq))
+            reactions = sum(r.get("count") or 0 for r in rec["qq"].get("reactions") or [])
+            if reactions:
+                msg["reaction_count"] = reactions
             messages.append(msg)
 
     _merge_withdrawals(messages, recalls, recalled_at)

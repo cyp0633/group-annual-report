@@ -1,10 +1,8 @@
 """
-Pipeline module for processing chat topics and generating frontend data.
+Pipeline module for computing statistics and generating frontend data.
 
 This module provides utilities to:
-- Enrich messages with topic/segment labels
 - Compute statistics and social graphs
-- Generate LLM-based topic labels
 - Build frontend-ready JSON files
 """
 

@@ -2,13 +2,12 @@
 # -*- coding: utf-8 -*-
 
 """
-Extract keywords from topics using jieba.
+Clean up text and pick valid words for the word clouds.
 """
 
 import re
-from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Optional, Set
 
 try:
     import jieba
@@ -104,7 +103,8 @@ def is_valid_keyword(word: str, stopwords: Set[str]) -> bool:
         return False
     
     # Check stopwords first (most common case)
-    if word in stopwords:
+    # "What" goes with "what", but "IT" is not "it"
+    if word in stopwords or (word.istitle() and word.lower() in stopwords):
         return False
 
     lower_word = word.lower()
@@ -153,6 +153,12 @@ def is_valid_keyword(word: str, stopwords: Set[str]) -> bool:
     if re.match(r'^[^\w\u4e00-\u9fff]+$', word):
         return False
     
+    # Filter numbers with symbols (10%, 3.5) and codes or keys that someone pasted
+    if not re.search(r'[^\W\d_]', word) or (word.isascii() and len(word) > 20):
+        return False
+    if len(word) >= 12 and re.match(r'(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[\x00-\x7f]+$', word):
+        return False
+
     # Filter placeholder patterns
     if word in ("<URL>", "<AT>", "<EMOJI>", "<MEDIA>"):
         return False
@@ -162,91 +168,3 @@ def is_valid_keyword(word: str, stopwords: Set[str]) -> bool:
         return False
     
     return True
-
-
-def compute_topic_keywords(
-    enriched_messages: List[Dict[str, Any]],
-    topic_stats: Dict[int, Dict[str, Any]],
-    min_messages_for_keywords: int = 100,
-    keywords_topk: int = 30,
-    stopwords_path: Optional[str] = None,
-) -> Dict[int, Dict[str, Any]]:
-    """
-    Extract keywords for topics with sufficient messages.
-
-    Args:
-        enriched_messages: List of enriched messages
-        topic_stats: Topic statistics dict
-        min_messages_for_keywords: Minimum messages required to extract keywords
-        keywords_topk: Number of top keywords to return
-        stopwords_path: Path to stopwords file (optional)
-
-    Returns:
-        Dict mapping topic_id to {"topic_id": int, "top_terms": [{"term": str, "weight": float}]}
-    """
-    if jieba is None:
-        print("[WARNING] jieba not installed, skipping keyword extraction")
-        return {}
-
-    stopwords = load_stopwords(stopwords_path)
-
-    # Build topic -> messages mapping
-    topic_messages: Dict[int, List[Dict]] = {}
-    for msg in enriched_messages:
-        topic_id = msg.get("topic_id")
-        if topic_id is not None and topic_id != -1:
-            topic_messages.setdefault(topic_id, []).append(msg)
-
-    result = {}
-    for topic_id, stats in topic_stats.items():
-        if topic_id == -1:
-            continue
-
-        message_count = stats.get("messages", 0)
-        if message_count < min_messages_for_keywords:
-            continue
-
-        msgs = topic_messages.get(topic_id, [])
-        if len(msgs) < min_messages_for_keywords:
-            continue
-
-        # Collect all text for this topic
-        all_text = []
-        for msg in msgs:
-            content = msg.get("content", "")
-            if content:
-                normalized = normalize_text_for_keywords(content)
-                if normalized:
-                    all_text.append(normalized)
-
-        if not all_text:
-            continue
-
-        # Join and segment
-        combined_text = " ".join(all_text)
-        words = jieba.cut(combined_text, cut_all=False)
-
-        # Count valid keywords
-        word_counts = Counter()
-        for word in words:
-            word = word.strip()
-            if is_valid_keyword(word, stopwords):
-                word_counts[word] += 1
-
-        # Get top terms (using TF as weight)
-        total_words = sum(word_counts.values())
-        top_terms = []
-        for word, count in word_counts.most_common(keywords_topk):
-            weight = count / max(total_words, 1)  # TF normalization
-            top_terms.append({
-                "term": word,
-                "weight": round(weight, 6),
-            })
-
-        if top_terms:
-            result[topic_id] = {
-                "topic_id": topic_id,
-                "top_terms": top_terms,
-            }
-
-    return result

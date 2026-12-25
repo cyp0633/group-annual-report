@@ -21,3 +21,7 @@ analysis/out_frontend/*
 analysis/out_topic_eval*/
 analysis/topic_eval/keys.toml
 analysis/out_topic_llm*/
+
+# Personal reports, the secret behind their links, and the mail password
+server/data/
+server/config.toml

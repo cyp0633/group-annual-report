@@ -6,16 +6,13 @@
 
 流水线分为以下几个步骤：
 
-1. **话题聚类**（已有）：运行 `chat_topics_dashscope.py` 生成话题和片段数据
-2. **消息打标**：将消息映射到 topic/segment
-3. **统计计算**：计算用户统计、话题增强、社交图
-4. **LLM 跑批**（可选）：生成用户奖项和话题分类/情绪
-5. **前端数据生成**：汇总所有数据生成前端 JSON
-6. **用户年度总结**：基于 LLM 生成个性化年度总结（集成在 run_pipeline 中）
+1. **统计与前端数据**：计算用户统计、社交图、词云等，生成前端 JSON。全部在本机完成，不需要 API key
+2. **话题主线与用户年度总结**：见 [topic_llm/README.md](topic_llm/README.md)，不在 run_pipeline 中
+3. **发布**：把全体群友能看的数据和个人报告分开，见下面的步骤 3
 
 ## 一键运行并同步前端
 
-新增辅助脚本 `analysis/run_pipeline.py`，用默认参数跑完消息打标与前端数据生成，并将产物直接复制到 `frontend/public/data`。
+`analysis/run_pipeline.py` 用默认参数生成前端数据，并在最后执行一次发布。
 
 ```bash
 # 交互式运行（沿用默认路径，从 messages.json 开始）
@@ -26,15 +23,15 @@ uv run -m analysis.run_pipeline --yes
 
 # 使用 ChatLab JSONL，并只统计 2026 年
 uv run -m analysis.run_pipeline --input chat.jsonl --year 2026
+
+# 已经用 topic_llm.split 拆好对话时，关系网会连同没点回复的接话一起统计
+uv run -m analysis.run_pipeline --input chat.jsonl --year 2026 --conversations analysis/out_topic_llm_2026/instances.json
 ```
 
 要点：
-- 若缺失 `analysis/out_topics/segments_with_topics.json` / `topic_stats.json`，会自动调用 `chat_topics_dashscope.py` 先生成（需要 `DASHSCOPE_API_KEY`）。
-- 换了输入文件或 `--year` 后，必须加 `--force-topics --force-labels`（或换一组输出目录），否则会沿用上一次的话题结果。
-- 想强制重跑话题聚类可加 `--force-topics`；支持通过 `--chat-extra-args ...` 透传高级参数到 `chat_topics_dashscope.py`。
-- 如果存在 `analysis/out_frontend/enriched_messages.jsonl` 会复用，可加 `--force-enrich` 重新生成。
-- 生成的前端文件仍保存在 `analysis/out_frontend/`，同时会复制到 `frontend/public/data/`。
-- 可用 `--front-data-dir` 指定前端数据目录，其他参数（如关键词阈值）与 `build_frontend_data` 一致。
+- 全部产物保存在 `analysis/out_frontend/`，里面有每个人的数据，不要部署。话题导出和年度总结也写进这里。
+- 会从 QQ 下载每个人的头像存进 `users.json`，个人页的分享长图要用；不想下载就加 `--no-embed-avatars`，图里改用昵称的第一个字。
+- 可用 `--front-data-dir` 和 `--reports-dir` 指定发布到哪里，其他参数与 `build_frontend_data` 一致。
 
 ## 输入格式
 
@@ -45,284 +42,110 @@ uv run -m analysis.run_pipeline --input chat.jsonl --year 2026
 
 ChatLab JSONL 的转换规则：
 
-- `content` 只包含发送者输入的文字和 `<图片>`、`<表情: 捂脸>` 这类占位符。图片文件名、图片描述（`altText`）和 OCR 文字不会写入，避免污染词云、关键词和向量。
+- `content` 只包含发送者输入的文字和 `<图片>`、`<表情: 捂脸>` 这类占位符。图片文件名、图片描述（`altText`）和 OCR 文字不会写入，避免污染词云。
 - 语音转写沿用旧格式，写成 `<语音 21s: 转写文字>`。
 - 系统提示、戳一戳等事件的 `sender_qq` 为 0，`content` 为空，原文保存在 `content_data.system`；它们不带 `seq`，因为导出文件中它们与相邻的真实消息共用同一个 `seq`。
 - 撤回：导出文件同时保留了原消息和撤回记录时，只算一条消息。`withdrawn` 表示已撤回；只有存在对应的撤回提示时才有 `withdrawn_after`（秒）。
 - 时间统一按北京时间处理。
 
-## 前置条件
+## 步骤 1: 生成前端数据
 
-### 1. 话题聚类（如果尚未完成）
-
-```bash
-python analysis/chat_topics_dashscope.py \
-  --input messages.json \
-  --out analysis/out_topics \
-  --api-key $DASHSCOPE_API_KEY
-```
-
-这会生成：
-- `analysis/out_topics/segments_with_topics.json`
-- `analysis/out_topics/topic_stats.json`
-- `analysis/out_topics/merged_topic_map.json`（可选）
-
-### 2. 安装依赖
-
-确保已安装必要的包：
-
-```bash
-# 必需：用于 LLM 调用
-pip install openai
-
-# 可选：用于关键词提取（如果使用 topic_keywords.json）
-pip install jieba
-```
-
-## 步骤 1: 消息打标
-
-将消息映射到 topic 和 segment：
-
-```bash
-uv run -m analysis.pipeline.enrich_messages \
-  --input messages.json \
-  --segments analysis/out_topics/segments_with_topics.json \
-  --out analysis/out_frontend/enriched_messages.jsonl
-```
-
-**输出**: `analysis/out_frontend/enriched_messages.jsonl`
-
-每条消息会增加 `topic_id`、`segment_id`、`is_noise` 字段。
-
-## 步骤 2: 生成前端数据（基础版）
-
-生成所有前端 JSON 文件（不含 LLM 奖项）：
+依赖由 `uv` 自动安装。词云会跳过 `analysis/pipeline/stopwords.txt` 里的词（每行一个）；没有这个文件时只跳过少数几个最常见的词。带回复、表情或图片的消息，其中的文字也算进词云。
 
 ```bash
 uv run -m analysis.pipeline.build_frontend_data \
   --input messages.json \
-  --enriched analysis/out_frontend/enriched_messages.jsonl \
-  --segments analysis/out_topics/segments_with_topics.json \
-  --topics analysis/out_topics/topic_stats.json \
-  --out analysis/out_frontend \
-  --revival-gap-hours 24.0 \
-  --min-messages-for-keywords 100 \
-  --keywords-topk 30
+  --out analysis/out_frontend
 ```
 
 **输出文件**:
 - `meta.json`: 群基本信息
-- `timeline.json`: 按时间排序的话题列表
-- `users.json`: 用户统计（不含奖项）
-- `graph_data.json`: 社交网络图
-- `search_index.json`: 搜索索引
+- `users.json`: 用户统计
+- `graph_data.json`: 关系网：每两位群友互动的次数
 - `global_stats.json`: 全群活跃统计（按日/按月、小时热力图等）
-- `topic_metrics_extra.json`: 话题增强补充指标（跨度/复燃/Top参与者等）
 - `time_rhythm.json`: 时间分布（全群与个人的 7×24 热力图、群作息指标、作息奖项；凌晨 4 点换日）
-- `user_persona.json`: 用户画像补充指标（Top话题、活跃时段、金句等）
-- `topic_keywords.json`: 话题关键词/词频（仅大话题，需 jieba）
+- `user_persona.json`: 用户画像补充指标（活跃时段、被引用最多的消息）
 - `user_messaging_style.json`: 用户聊天风格（平均字数、表情密度、回复速度等）
-- `social_centrality.json`: 社交网络中心性指标（度中心性、介数中心性、PageRank）
-- `topic_loyalty.json`: 用户话题忠诚度（专注度评分、主导话题等）
-- `achievements.json`: 成就统计（夜猫子、快速回复者、话题复燃者等）
-- `user_activity_metrics.json`: 用户活跃度综合评分
+- `user_activity_metrics.json`: 每人的活跃天数
+- `user_reactions.json`: 每人收到的表情回应
 - `media_stats.json`: 多媒体统计（语音/分享/文件）
-- `wordcloud_monthly.json`: 全群每月词云（用于时间轴每月开头展示）
+- `wordcloud_monthly.json`: 全群每月词云（用于时间轴每月开头展示）。`count` 是实际说了几次，`weight` 按词长加权，决定排序和字号
+- `months.json` 和 `months/*.webp`: 时间线每月的名称和背景图，手写手放，可选；如 `{"2026-01": {"name": "红包月", "image": "2026-01.webp"}}`
 - `wordcloud_user_yearly.json`: 每人年度词云（用于个人报告展示）
 - `user_annual_summaries.json`: 用户年度总结（LLM 生成，可选）
 
-## 步骤 3: LLM 跑批（可选）
+## 步骤 2: 话题主线与用户年度总结
 
-### 3.1 生成用户奖项（已弃用）
+由 `analysis/topic_llm/verdict.py` 生成，要在归并主线之后运行，见 [topic_llm/README.md](topic_llm/README.md)。判词只给本人看，所以它读聊天原文，也读没公开的片段。
 
-### 3.2 生成话题分类/情绪
-
-```bash
-uv run -m analysis.pipeline.llm_topic_labels \
-  --topics analysis/out_topics/topic_stats.json \
-  --out analysis/out_frontend/topics_labels_extra.json \
-  --skip-noise  # 跳过噪声 topic (topic_id == -1)
-  --resume  # 支持断点续跑
-```
-
-**输出**: `analysis/out_frontend/topics_labels_extra.json`
-
-**注意**: 如果某些 topic 缺少 `title` 或 `summary`，脚本会跳过并给出警告。需要先运行 `chat_topics_dashscope.py` 生成话题标签（不要使用 `--no-labels`）。
-
-### 3.3 生成用户年度总结
+## 步骤 3: 发布
 
 ```bash
-uv run -m analysis.pipeline.user_summaries \
-  --out analysis/out_frontend \
-  --api-key $DASHSCOPE_API_KEY \
-  --model kimi-k2-thinking \
-  --max-users 100 \
-  --max-workers 4
+uv run -m analysis.publish_site
 ```
 
-**输出**: `analysis/out_frontend/user_annual_summaries.json`
+话题或年度总结更新之后都要再执行一次。它读 `analysis/out_frontend/`，写出：
 
-**功能说明**:
-- 为活跃用户（消息数 > 50）生成个性化年度总结
-- 基于用户奖项、话题参与、活跃度等数据生成自然语言总结
-- 自动控制长度（目标约 320 字，硬限制 360 字）
-- 支持断点续跑和并发生成
+- `server/data/site/`：有专属链接的群友都能看，包括时间线上的聊天原文。只有脚本里列出的文件会放进来，目录里其他的 JSON 会被删掉。`users.json` 只留昵称和头像，`media_stats.json` 和 `time_rhythm.json` 去掉每个人的明细。
+- `server/data/reports/<QQ号>.json`：个人报告，只有本人的专属链接能打开，见 [server/README.md](../server/README.md)。“超过多少群友”这类比较需要全群的数字，每组数字各自排序，不带 QQ 号。
 
-**参数说明**:
-- `--max-users`: 处理的最大用户数（默认 100，按消息数降序）
-- `--max-workers`: 并发线程数（默认 4）
-- `--dry-run`: 测试模式，打印完整 prompt 但不发送 API 请求
-- `--model`: 模型名称（推荐 `kimi-k2-thinking` 或 `deepseek-reasoner`）
-- 其他参数同 `llm_topic_labels`（`--rpm`, `--tpm`, `--use-responses` 等）
+`frontend/public/` 里的东西会跟着网页一起部署，谁都能下载，所以不放任何数据。以前的版本放在 `frontend/public/data/` 里的文件，发布时会删掉。
 
-**测试/调试用法**:
-```bash
-# 先用 --dry-run 测试 prompt
-uv run -m analysis.pipeline.user_summaries \
-  --out analysis/out_frontend \
-  --max-users 3 \
-  --dry-run
-
-# 确认 prompt 无误后正式运行
-uv run -m analysis.pipeline.user_summaries \
-  --out analysis/out_frontend \
-  --api-key $DASHSCOPE_API_KEY \
-  --max-users 100
-```
-
-### 3.4 重新生成前端数据（包含 LLM 结果）
-
-在生成奖项和标签后，重新运行 `build_frontend_data` 以合并 LLM 结果：
-
-```bash
-uv run -m analysis.pipeline.build_frontend_data \
-  --input messages.json \
-  --enriched analysis/out_frontend/enriched_messages.jsonl \
-  --segments analysis/out_topics/segments_with_topics.json \
-  --topics analysis/out_topics/topic_stats.json \
-  --topic-labels analysis/out_frontend/topics_labels_extra.json \
-  --out analysis/out_frontend
-```
-
-## 完整流程示例
-
-```bash
-# 1. 话题聚类（如果未完成）
-python analysis/chat_topics_dashscope.py \
-  --input messages.json \
-  --out analysis/out_topics \
-  --api-key $DASHSCOPE_API_KEY
-
-# 2. 消息打标
-uv run -m analysis.pipeline.enrich_messages \
-  --input messages.json \
-  --out analysis/out_frontend/enriched_messages.jsonl
-
-# 3. 生成基础前端数据
-uv run -m analysis.pipeline.build_frontend_data \
-  --input messages.json \
-  --out analysis/out_frontend
-
-# 4. LLM 跑批（可选）
-export DASHSCOPE_API_KEY="your-key"  # 或使用 OPENAI_API_KEY
-uv run -m analysis.pipeline.llm_topic_labels \
-  --out analysis/out_frontend/topics_labels_extra.json \
-  --skip-noise \
-  --resume
-
-# 5. 生成用户年度总结（可选）
-uv run -m analysis.pipeline.user_summaries \
-  --out analysis/out_frontend \
-  --api-key $DASHSCOPE_API_KEY \
-  --max-users 100
-
-# 6. 重新生成前端数据（包含 LLM 结果）
-uv run -m analysis.pipeline.build_frontend_data \
-  --input messages.json \
-  --topic-labels analysis/out_frontend/topics_labels_extra.json \
-  --out analysis/out_frontend
-```
+下面说明的是 `analysis/out_frontend/` 里的文件。
 
 ## 输出文件说明
 
 ### meta.json
 ```json
 {
-  "group_id": 489984069,
+  "group_id": 100200300,
   "total_messages": 123684,
   "start_timestamp": "2025-01-01 00:00:31",
   "end_timestamp": "2025-01-31 23:59:59",
-  "total_topics": 53,
   "total_users": 50
 }
 ```
 
-### timeline.json
-话题列表，每个话题包含：
-- `topic_id`, `title`, `summary`
-- `segments`, `messages`, `participants_count`
-- `start_ts`, `end_ts`
-- `top_speaker`, `intensity`, `hot_reply`, `top_segments`
-- `category`, `sentiment_score`（如果运行了 LLM）
-
 ### users.json
 用户字典，key 为 user_id（字符串），value 包含：
 - `user_id`, `nickname`
-- `message_count`, `topic_participation_count`
+- `message_count`
 - `reply_received_count`, `reply_sent_count`
 - `repeat_count`: 复读次数（15 分钟内发送与他人相同的文字；重复自己的话、纯图片、纯表情等不算）
-- `longest_gap_break_hours`
 
 ### graph_data.json
 ```json
 {
-  "nodes": [{"id": 123, "name": "nickname"}, ...],
-  "edges": [{"source": 123, "target": 456, "weight": 5}, ...]
+  "nodes": [{"id": 123, "name": "nickname", "sent": 40, "received": 35}, ...],
+  "edges": [{"source": 123, "target": 456, "weight": 250, "forward": 130, "back": 120, "replies": 50, "affinity": 1.8}, ...]
 }
 ```
+每条消息最多算一次互动，不算回应自己：
+- 用了回复/引用的，算回应被回复的人
+- 没用的，算回应同一段对话里 10 分钟内的上一个发言人。对话来自 `--conversations`（`topic_llm.split` 写出的 `instances.json`）；不给这个参数时只统计回复/引用。真实数据里只有约 10% 的消息用了回复，而且各人习惯相差很大，所以最好给上
 
-### search_index.json
-```json
-[
-  {"topic_id": 22, "title": "...", "summary": "..."},
-  ...
-]
-```
-
-### enriched_messages.jsonl
-每行一个 JSON 对象，已做脱敏，仅保留前端可能用到的最小字段：
-`seq`, `sender_qq`, `timestamp`, `topic_id`, `segment_id`, `is_noise`, `msg_type`。
+- `sent`, `received`: 回应别人的次数、被别人回应的次数
+- 每两个人只有一条边。`forward` 是 source 回应 target 的次数，`back` 相反，`weight` 是两者之和，`replies` 是其中用了回复/引用的次数
+- `affinity`: 投缘程度，实际互动次数是预期的几倍。预期次数按两个人各自的活跃程度推算，所以不会人人都指向最活跃的那几位。不到 50 次的为 `null`
 
 ### global_stats.json
 全群活跃统计，包含：
-- `date_series[]`: 每日统计 `{date, message_count, active_users, active_topics}`
-- `month_series[]`: 每月统计 `{month, message_count, active_users, active_topics}`
-- `hour_heatmap`: 7x24 矩阵（周几 x 小时）
-- `total_by_hour[24]`: 每小时总消息量
+- `month_series[]`: 每月统计 `{month, message_count, active_users}`
 - `top_active_hours[]`: Top 10 活跃时段 `{hour, message_count}`
+- `reaction_total`: 全群消息收到的表情回应总数
+- `previous_year`: 首页六个数字在去年同期（与今年数据相同的月日范围）的值，另有 `start`、`end`；没用 `--year` 或没有去年的消息时为 `null`
 
-### topic_metrics_extra.json
-话题增强补充指标，每个话题包含：
-- `topic_id`: 话题ID
-- `duration_hours`: 话题持续时间（小时）
-- `revival_count`: 话题复燃次数（相邻 segment 间隔 > 24h 的次数）
-- `top_participants[]`: Top 8 参与者 `{user_id, message_count}`（不包含消息文本）
+### user_reactions.json
+每人收到的表情回应（给消息贴的表情），没收到过的人不在里面。只有 ChatLab JSONL 有这项数据，而且只记了表情和数量，没记是谁贴的，所以算不出每人发出多少：
+- `received`: 收到的总数
+- `message_count`: 至少收到一个的消息数
+- `top_messages[]`: 收到最多的 3 条 `{text, timestamp, count}`，只收到一个的不算
 
 ### user_persona.json
 用户画像补充指标，每个用户包含：
 - `user_id`: 用户ID
-- `top_topics[]`: Top 5 话题 `{topic_id, message_count, rank}`
 - `active_hours[24]`: 每小时消息量分布
-- `firestarter_topics_count`: 作为话题发起者的次数
-- `reviver_count`: 话题复燃次数（在断档后重新开启 segment）
 - `top_quoted_messages[]`: Top 5 被引用最多的消息
-
-### topic_keywords.json
-话题关键词/词频，仅包含消息数 >= 100 的话题：
-- `topic_id`: 话题ID
-- `top_terms[]`: Top 30 关键词 `{term, weight}`（weight 为 TF 归一化值）
-
-**注意**: 需要安装 `jieba` 包才能生成此文件。如果未安装，会跳过关键词提取。
 
 ### user_messaging_style.json
 用户聊天风格指标，每个用户包含：
@@ -331,55 +154,17 @@ uv run -m analysis.pipeline.build_frontend_data \
 - `emoji_count`: 表情总数（QQ 表情 + Unicode emoji，逐个计数；不含图片表情包，也不含分享标题里的 emoji）
 - `emoji_density`: 表情密度（表情数/消息数）
 - `question_rate`: 提问比例（%）（基于 `?`/`？`，会忽略链接里的 `?`）
-- `exclamation_rate`: 感叹比例（%）
 - `reply_rate`: 回复/引用比例（%）（`reply_seq`/`quote_seq` 占比）
 - `median_reply_latency_seconds`: 中位回复延迟（秒）
 - `max_consecutive_messages`: 最大连续消息数
-- `chronotype_hour`: 最活跃小时（浮点数）
 - `chronotype_label`: 作息类型标签（Night Owl/Morning Person/Insomniac/Regular）
 
-### social_centrality.json
-社交网络中心性指标，每个用户包含：
-- `user_id`: 用户ID
-- `degree`: 度中心性（连接数）
-- `betweenness_centrality`: 介数中心性（桥梁作用）
-- `pagerank`: PageRank 值（影响力）
-
-### topic_loyalty.json
-用户话题忠诚度指标，每个用户包含：
-- `user_id`: 用户ID
-- `loyalty_score`: 忠诚度评分（0-1，值越高越专注于少数话题）
-- `dominant_topic_id`: 主导话题ID
-- `dominant_topic_ratio`: 主导话题占比
-
-### achievements.json
-全群成就统计：
-```json
-{
-  "night_owls_count": 4,           // 夜猫子数量（3AM活跃）
-  "sub_60s_responders_count": 5,   // 快速回复者数量（<60s）
-  "reviver_count": 17,              // 话题复燃者数量
-  "firestarter_5plus_count": 3,    // 话题发起者数量（≥5次）
-  "monologuer_5plus_count": 26     // 连珠炮数量（连续≥5条消息）
-}
-```
-
 ### user_activity_metrics.json
-用户活跃度综合评分，每个用户包含：
+用户活跃天数，每个用户包含：
 - `user_id`: 用户ID
 - `nickname`: 昵称
-- `activity_score`: 活跃度综合评分（0-100）
 - `message_count`: 消息数
-- `topic_participation_count`: 参与话题数
-- `reply_engagement`: 回复互动数（发送+接收）
 - `active_days`: 活跃天数
-- `consistency_factor`: 一致性系数（0-1）
-- `breakdown`: 评分细节
-  - `message_score`: 消息量得分
-  - `topic_score`: 话题参与得分
-  - `engagement_score`: 互动得分
-  - `days_score`: 活跃天数得分
-  - `consistency_bonus`: 一致性加成（%）
 
 ### media_stats.json **[新增]**
 多媒体消息统计，包含全局统计、排行榜和个人详细数据：
@@ -402,8 +187,7 @@ uv run -m analysis.pipeline.build_frontend_data \
   },
   "rankings": {
     "voice_top3": [[1084281732, 15], ...],  // [user_id, count]
-    "share_top3": [[359940551, 20], ...],
-    "file_top3": [[1827457081, 2], ...]
+    "share_top3": [[10000001, 20], ...]
   },
   "by_user": {
     "1084281732": {
@@ -414,8 +198,7 @@ uv run -m analysis.pipeline.build_frontend_data \
       },
       "share": {
         "count": 12,
-        "platform_counts": {"bilibili": 8, "article": 2, "other": 2},
-        "night_count": 3
+        "platform_counts": {"bilibili": 8, "article": 2, "other": 2}
       },
       "image": {"count": 4},
       "file": {
@@ -453,40 +236,12 @@ uv run -m analysis.pipeline.build_frontend_data \
 - `other`: 未识别的平台
 
 ### user_annual_summaries.json **[新增，可选]**
-用户年度总结（LLM 生成），每个用户包含：
-- `summary_markdown`: 总结正文（自然语言，约 320 字）
-- `one_liner`: 一句话评价
-- `keywords`: 3-5 个关键词
+扉页和判词（LLM 生成），每个用户包含：
+- `style`: 体裁：原话集、词条、列传、判词诗、年终鉴定
+- `cover_title`、`cover_intro`: 扉页上的一句原话和当时的情形；没有时页面用固定句式
+- `scene`: 插画的画面，`analysis.topic_llm.illustrations` 照它画图
+- 其余字段随体裁不同，见 `frontend/src/types/data.ts` 的 `Verdict`
 
-**注意**: 此文件需要运行 `user_summaries.py` 单独生成，不包含在 `build_frontend_data` 的默认输出中。
+文字里的群友写成 `{{QQ号}}`。
 
-## 常见问题
-
-### Q: 消息打标时出现 "unmatched_messages"
-A: 这是正常的，可能因为某些消息的 `seq` 不在任何 segment 范围内。这些消息会被标记为 `topic_id: null`。
-
-### Q: LLM 跑批很慢/失败
-A: 
-- 使用 `--resume` 支持断点续跑
-- 使用 `--max-users` 或 `--max-topics` 限制处理数量（测试用）
-- 检查 API key 和 base_url 配置
-- 如果遇到限流，可以通过命令行参数调整：
-  - `--rate-limit-delay`: 请求间隔（秒，默认 0.1）
-  - `--max-retries`: 最大重试次数（默认 3）
-  - `--retry-delay`: 重试延迟基数（秒，默认 1.0，使用指数退避）
-
-### Q: 如何支持 DashScope/DeepSeek 等其他 API？
-A: 
-- **DashScope**: 直接设置 `DASHSCOPE_API_KEY` 环境变量，会自动使用 DashScope 兼容端点
-- **DeepSeek/其他**: 设置 `OPENAI_API_KEY` 和 `OPENAI_BASE_URL`：
-  - DeepSeek: `OPENAI_BASE_URL=https://api.deepseek.com/v1`
-  - 其他兼容端点同理
-
-### Q: topic_id == -1 是什么？
-A: 这是噪声 topic，表示聚类未归类的片段。在统计和可视化时默认过滤或单独展示。
-
-## 性能优化
-
-- 消息打标：O(n + m)，n 为消息数，m 为 segment 数
-- 统计计算：O(n)，单次遍历消息
-- LLM 跑批：受 API 速率限制，建议使用 `--resume` 支持中断续跑
+**注意**: 此文件需要运行 `analysis.topic_llm.verdict` 单独生成，不包含在 `build_frontend_data` 的默认输出中。

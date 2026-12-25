@@ -77,12 +77,12 @@ def _month_key(timestamp: str) -> Optional[str]:
 
 
 def compute_wordcloud_data(
-    enriched_messages: List[Dict[str, Any]],
+    messages: List[Dict[str, Any]],
     *,
     stopwords_path: Optional[str] = None,
     monthly_topk: int = 800,
     yearly_user_topk: int = 800,
-    include_msg_types: Tuple[str, ...] = ("text", "markdown"),
+    include_msg_types: Tuple[str, ...] = ("text", "mixed", "image", "markdown"),
     min_word_length: int = 2,
     weight_by_length: bool = True,
     english_weight: float = 0.6,
@@ -90,8 +90,14 @@ def compute_wordcloud_data(
 ) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, List[Dict[str, Any]]]]:
     """
     Compute:
-      - monthly group word frequencies: { "YYYY-MM": [{term,count}, ...] }
-      - yearly per-user word frequencies: { "<user_id>": [{term,count}, ...] }
+      - monthly group word frequencies: { "YYYY-MM": [{term,count,weight}, ...] }
+      - yearly per-user word frequencies: { "<user_id>": [{term,count,weight}, ...] }
+
+    `count` is how often it was said. The order and the size on the page go by `weight`, in which
+    a longer word counts more, as it says more.
+
+    A message with a reply, a mention, a face or a picture beside its words is "mixed" or "image";
+    the placeholders of those are taken out with the rest of the markup.
     """
     if jieba is None:
         return {}, {}
@@ -100,10 +106,10 @@ def compute_wordcloud_data(
 
     monthly: Dict[str, Counter[str]] = {}
     per_user: Dict[str, Counter[str]] = {}
+    said: Dict[str, Counter[str]] = {}  # like the two above together, without the weights
+    spellings: Dict[str, Counter[str]] = {}  # deepseek and DeepSeek are one word, shown as most people write it
 
-    for msg in enriched_messages:
-        if msg.get("is_noise") is True:
-            continue
+    for msg in messages:
         msg_type = msg.get("msg_type")
         if include_msg_types and msg_type not in include_msg_types:
             continue
@@ -115,41 +121,28 @@ def compute_wordcloud_data(
         if not tokens:
             continue
 
-        ts = msg.get("timestamp", "")
-        mk = _month_key(ts)
-        if mk:
-            counter = monthly.setdefault(mk, Counter())
-            for token in tokens:
-                if weight_by_length:
-                    counter[token] += _weighted_count(token, min_word_length, english_weight)
-                else:
-                    counter[token] += 1
-
+        mk = _month_key(msg.get("timestamp", ""))
         sender = msg.get("sender_qq")
-        if sender is not None:
-            counter = per_user.setdefault(str(sender), Counter())
-            for token in tokens:
-                if weight_by_length:
-                    counter[token] += _weighted_count(token, min_word_length, english_weight)
-                else:
-                    counter[token] += 1
+        for token in tokens:
+            word = token.lower()
+            spellings.setdefault(word, Counter())[token] += 1
+            weight = _weighted_count(token, min_word_length, english_weight) if weight_by_length else 1
+            if mk:
+                monthly.setdefault(mk, Counter())[word] += weight
+                said.setdefault(mk, Counter())[word] += 1
+            if sender is not None:
+                per_user.setdefault(str(sender), Counter())[word] += weight
+                said.setdefault(str(sender), Counter())[word] += 1
 
-    monthly_out: Dict[str, List[Dict[str, Any]]] = {}
-    for mk, counter in monthly.items():
+    def top(key: str, counter: Counter[str], k: int) -> List[Dict[str, Any]]:
         items = [
-            {"term": t, "count": int(round(c))}
-            for t, c in counter.most_common()
+            {"term": spellings[word].most_common(1)[0][0], "count": said[key][word], "weight": int(round(c))}
+            for word, c in counter.most_common()
             if c >= min_token_count
         ]
-        monthly_out[mk] = items[:monthly_topk]
+        return items[:k]
 
-    per_user_out: Dict[str, List[Dict[str, Any]]] = {}
-    for uid, counter in per_user.items():
-        items = [
-            {"term": t, "count": int(round(c))}
-            for t, c in counter.most_common()
-            if c >= min_token_count
-        ]
-        per_user_out[uid] = items[:yearly_user_topk]
+    monthly_out = {mk: top(mk, counter, monthly_topk) for mk, counter in monthly.items()}
+    per_user_out = {uid: top(uid, counter, yearly_user_topk) for uid, counter in per_user.items()}
 
     return monthly_out, per_user_out
